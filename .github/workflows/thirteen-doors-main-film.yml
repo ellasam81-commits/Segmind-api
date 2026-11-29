@@ -1,0 +1,125 @@
+name: Thirteen Doors main film episodes01-50
+'on':
+  push:
+    branches:
+    - codex/thirteen-doors-main-film-20261129
+    paths:
+    - .github/workflows/thirteen-doors-main-film.yml
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: thirteen-doors-main-film-01-50-20261129
+  cancel-in-progress: false
+jobs:
+  assemble-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+    - name: Ensure FFmpeg is available
+      shell: bash
+      run: |
+        if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+    - name: Assemble native picture and sound, chapters, and check full film
+      shell: bash
+      run: |
+        python - <<'PY'
+        TD_SOURCES=[{'first': 1, 'last': 10, 'bytes': 304006283, 'name': '《十三扇门》第01-10集｜1080p悬疑配乐修订合集', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/1100fe64-0aa5-4c7f-9e92-d4a67ed22c6a.zip'}, {'first': 11, 'last': 20, 'bytes': 285384934, 'name': '《十三扇门》第11-20集｜1080p悬疑配乐修订合集', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/b80435ed-65fe-4f7c-a93f-724e2e6c23df.zip'}, {'first': 21, 'last': 30, 'bytes': 316584241, 'name': '《十三扇门》第21-30集｜1080p悬疑配乐修订合集', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/36b702b3-9916-48a6-a9a4-01bda149a135.zip'}, {'first': 31, 'last': 40, 'bytes': 281969290, 'name': '《十三扇门》第31-40集｜1080p悬疑配乐修订合集', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/a6b02ad6-b231-449b-9acc-836754b87040.zip'}, {'first': 41, 'last': 45, 'bytes': 137936749, 'name': '十三扇门 第41-45集 复查版下载包', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/bd4a707b-88bc-4d54-ae54-4a4f623a986d.zip'}, {'first': 46, 'last': 50, 'bytes': 107927713, 'name': '十三扇门 第46-50集 复查版下载包', 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/939c320c-8ffb-4798-97a3-e80c42f99bfc.zip'}]
+        import os,json,subprocess,zipfile,re,hashlib,urllib.request,shutil
+        from pathlib import Path
+        from concurrent.futures import ThreadPoolExecutor
+        TD_ROOT=Path(os.environ['RUNNER_TEMP'])/'thirteen-doors-feature'
+        TD_ROOT.mkdir(exist_ok=True)
+        (TD_ROOT/'episodes').mkdir(exist_ok=True)
+        def source_download(row):
+         p=TD_ROOT/f'source-{row["first"]:02}-{row["last"]:02}.zip'
+         with urllib.request.urlopen(row['url'],timeout=120)as src,p.open('wb')as dest:shutil.copyfileobj(src,dest,4*1024*1024)
+         assert p.stat().st_size==row['bytes']
+         found=[]
+         with zipfile.ZipFile(p)as archive:
+          for info in archive.infolist():
+           if not info.filename.lower().endswith('.mp4'):continue
+           m=re.search(r'ep(\d+)',info.filename,re.I);assert m;ep=int(m.group(1));assert row['first']<=ep<=row['last']
+           target=TD_ROOT/f'episodes/ep{ep:02}.mp4'
+           with archive.open(info)as src,target.open('wb')as dest:shutil.copyfileobj(src,dest,4*1024*1024)
+           assert target.stat().st_size==info.file_size;found.append(ep)
+         assert sorted(found)==list(range(row['first'],row['last']+1))
+         print('Downloaded and CRC-verified episodes',row['first'],row['last'],flush=True)
+        with ThreadPoolExecutor(max_workers=4)as ex:list(ex.map(source_download,TD_SOURCES))
+        rows=[];offset=0;concat=['ffconcat version 1.0'];meta=[';FFMETADATA1','title=十三扇门｜第1—50集主片','artist=林爱丽','comment=第1—50集合并主片；原生对白、现有配乐、双语字幕和角标保留。源480p放大1080p。第51—60集保留为番外素材。']
+        for ep in range(1,51):
+         f=TD_ROOT/f'episodes/ep{ep:02}.mp4';d=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(f)]));v=next(x for x in d['streams']if x['codec_type']=='video');a=next(x for x in d['streams']if x['codec_type']=='audio');duration=float(d['format']['duration'])
+         assert (v['codec_name'],v['width'],v['height'],a['codec_name'],a['sample_rate'],a['channels'])==('h264',1920,1080,'aac','48000',2)
+         rows.append({'episode':ep,'path':str(f),'format_seconds':duration,'video':v,'audio':a})
+         concat.extend(["file '"+str(f)+"'",f'duration {duration:.6f}']);start=round(offset*1000);offset+=duration;end=round(offset*1000);meta.extend(['[CHAPTER]','TIMEBASE=1/1000',f'START={start}',f'END={end}',f'title=第{ep}集'])
+        (TD_ROOT/'source-technical.json').write_text(json.dumps(rows,ensure_ascii=False))
+        (TD_ROOT/'concat-main.ffconcat').write_text('\n'.join(concat)+'\n')
+        (TD_ROOT/'chapters.ffmeta').write_text('\n'.join(meta)+'\n')
+        (TD_ROOT/'delivery').mkdir(exist_ok=True)
+
+        """Join approved episodes1-50, copying picture and retaining per-episode decoded native sound."""
+        from pathlib import Path
+        from concurrent.futures import ThreadPoolExecutor
+        import hashlib,json,subprocess,os
+        P=Path(os.environ['RUNNER_TEMP'])/'thirteen-doors-feature'
+        def native_audio(row):
+         ep=row['episode'];out=P/f'work/native-audio-ep{ep:02}.f32';n=round(row['format_seconds']*48000);out.parent.mkdir(exist_ok=True)
+         if not out.exists()or out.stat().st_size!=n*8:
+          subprocess.run(['ffmpeg','-v','error','-nostdin','-y','-threads','1','-i',row['path'],'-map','0:a:0','-af',f'apad,atrim=end_sample={n}','-ar','48000','-ac','2','-f','f32le',str(out)],check=True)
+         assert out.stat().st_size==n*8
+         h=hashlib.sha256(out.read_bytes()).hexdigest();return {'episode':ep,'samples':n,'sha256':h,'path':str(out)}
+        def sha(f):
+         h=hashlib.sha256()
+         with f.open('rb')as src:
+          while b:=src.read(4*1024*1024):h.update(b)
+         return h.hexdigest()
+        def main():
+         rows=[r for r in json.loads((P/'source-technical.json').read_text())if r['episode']<=50];assert [r['episode']for r in rows]==list(range(1,51))
+         with ThreadPoolExecutor(max_workers=3)as ex:parts=list(ex.map(native_audio,rows))
+         raw=P/'work/native-audio-timeline.f32';h=hashlib.sha256()
+         with raw.open('wb')as dest:
+          for part in parts:
+           with open(part['path'],'rb')as src:
+            while b:=src.read(4*1024*1024):dest.write(b);h.update(b)
+         assert raw.stat().st_size==sum(q['samples']for q in parts)*8
+         target=P/'delivery/Thirteen-Doors-Main-Film-Episodes-01-50-1080p.mp4'
+         command=['ffmpeg','-hide_banner','-loglevel','warning','-nostdin','-y','-f','concat','-safe','0','-i',str(P/'concat-main.ffconcat'),'-f','f32le','-ar','48000','-ac','2','-i',str(raw),'-f','ffmetadata','-i',str(P/'chapters.ffmeta'),'-map','0:v:0','-map','1:a:0','-map_metadata','2','-map_chapters','2','-c:v','copy','-c:a','aac','-b:a','192k','-threads','2','-movflags','+faststart',str(target)]
+         with (P/'native-merge-ffmpeg.log').open('w')as log:subprocess.run(command,check=True,stdout=log,stderr=log)
+         meta=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-show_chapters','-of','json',str(target)]));v=next(x for x in meta['streams']if x['codec_type']=='video');a=next(x for x in meta['streams']if x['codec_type']=='audio');expected=sum(r['format_seconds']for r in rows)
+         assert len(meta['chapters'])==50 and int(v['nb_frames'])==sum(int(r['video']['nb_frames'])for r in rows)
+         assert abs(float(v['duration'])-expected)<.06 and abs(float(a['duration'])-expected)<.03
+         assert (v['width'],v['height'])==(1920,1080)
+         report={'path':str(target),'bytes':target.stat().st_size,'sha256':sha(target),'episode_range':[1,50],'episode_count':50,'duration_seconds':float(meta['format']['duration']),'video_seconds':float(v['duration']),'audio_seconds':float(a['duration']),'expected_source_seconds':expected,'frames':int(v['nb_frames']),'chapters':meta['chapters'],'picture_codec_copied':True,'native_audio_timeline_samples':sum(q['samples']for q in parts),'native_audio_timeline_sha256':h.hexdigest(),'native_audio_parts':parts,'audio_encoding':'Native per-episode PCM retained and encoded once as AAC192k, to remove per-file encoder-priming seams; no dubbing, voice replacement, music change or new generation.','source_resolution':'480p upscaled1080p','new_generation_calls':0,'post_dubbing':False,'complete_decode':'pending','join_picture_review':'pending'}
+         (P/'feature-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));print(json.dumps({k:report[k]for k in ['path','bytes','sha256','duration_seconds','frames','episode_count']}),flush=True)
+        if __name__=='__main__':main()
+
+
+        report=json.loads((P/'feature-report.json').read_text());movie=Path(report['path'])
+        with (P/'full-decode.log').open('w')as log:
+         subprocess.run(['ffmpeg','-v','error','-nostdin','-threads','3','-i',str(movie),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,stdout=log,stderr=log)
+        assert not (P/'full-decode.log').read_text().strip()
+        assert 'Non-monotonic'not in (P/'native-merge-ffmpeg.log').read_text()
+        report['complete_decode']='passed';(P/'feature-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+        movie.with_suffix('.mp4.sha256').write_text(report['sha256']+'  '+movie.name+'\n')
+        notes='《十三扇门》作者林爱丽。第1—50集主片，约50分20秒，单个MP4。按集数附50个章节。保留既有画面、角色原声、悬疑配乐、双语字幕和署名；视频直接合并，声轨统一AAC封装以处理每集编码延迟，无换声或配音，无新增生成。源片480p放大1080p。第50集“循环还没结束”作为开放式结尾。第51—60集保留在此前全60集下载包中，作为安宁接棒、第十四扇门的番外或第二季引子。'
+        (P/'release-notes.md').write_text(notes)
+        print('FEATURE_READY',json.dumps({k:report[k]for k in ['bytes','sha256','duration_seconds','frames','episode_count','complete_decode']}),flush=True)
+
+        PY
+    - name: Publish the single main-film MP4
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TD_RELEASE_TAG: thirteen-doors-main-film-01-50-20261129
+      run: |
+        set -euo pipefail
+        movie_path="$RUNNER_TEMP/thirteen-doors-feature/delivery/Thirteen-Doors-Main-Film-Episodes-01-50-1080p.mp4"
+        notes_path="$RUNNER_TEMP/thirteen-doors-feature/release-notes.md"
+        test -f "$movie_path"
+        if gh release view "$TD_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+         gh release upload "$TD_RELEASE_TAG" "$movie_path" "$movie_path.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+        else
+         gh release create "$TD_RELEASE_TAG" "$movie_path" "$movie_path.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title '《十三扇门》第1—50集主片 · 单个视频 · 作者林爱丽' --notes-file "$notes_path" --latest=false
+        fi
