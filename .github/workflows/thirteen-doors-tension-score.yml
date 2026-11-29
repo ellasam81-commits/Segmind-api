@@ -1,0 +1,170 @@
+name: Thirteen Doors tension score
+'on':
+  push:
+    branches: [codex/thirteen-doors-tension-score-20261130]
+    paths: [.github/workflows/thirteen-doors-tension-score.yml]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: thirteen-doors-tension-score-20261130
+  cancel-in-progress: false
+jobs:
+  mix-check-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      MOVIE: Thirteen-Doors-Episodes-01-50-Tension-Score-1080p.mp4
+      TD_TAG: thirteen-doors-tension-score-20261130
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install local audio tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! /usr/bin/python3 -c 'import numpy, scipy' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y -qq ffmpeg python3-numpy python3-scipy
+          fi
+      - name: Verify previous film and retrieve the forty available original soundtracks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/td-score/episodes"
+          cd "$RUNNER_TEMP/td-score"
+          /usr/bin/python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import hashlib
+          import shutil
+          import subprocess
+          import zipfile
+
+          def download(url, path, size):
+              subprocess.run(['curl', '-fsSL', '--retry', '4', '--retry-delay', '2', '--retry-all-errors',
+                              '--connect-timeout', '20', '--max-time', '600', '-o', str(path), url], check=True)
+              assert path.stat().st_size == size, path
+
+          def download_film():
+              target = Path('story.mp4')
+              url = 'https://github.com/ellasam81-commits/Segmind-api/releases/download/thirteen-doors-story-revision-20261129/Thirteen-Doors-Episodes-01-50-Story-Revision-1080p.mp4'
+              download(url, target, 1416006453)
+              with target.open('rb') as source:
+                  assert hashlib.file_digest(source, 'sha256').hexdigest() == 'dc797d5ab0b1b6e8d7c9a8e78fc32a6cfb29a78a845d61b7450acf5c7e372a31'
+
+          episode_checks = {1: [31499184, 3181667945], 2: [29622041, 1139751188], 3: [30037672, 4083888702], 4: [27432727, 3355286078], 5: [29415709, 1227726785], 6: [34157082, 881417999], 7: [32118725, 287821844], 8: [29451935, 2684061485], 9: [30601208, 3456030208], 10: [29640838, 2893292587], 11: [36462943, 2919317091], 12: [26849056, 1500824125], 13: [25772445, 672036500], 14: [28786682, 2346850546], 15: [29728314, 1694739377], 16: [26645748, 856680159], 17: [30722211, 235731376], 18: [28339775, 2351798382], 19: [25271073, 3323326199], 20: [26772633, 1323066119], 21: [23778870, 1855755216], 22: [21744011, 623865922], 23: [33615932, 3097392345], 24: [27785035, 3551869350], 25: [25440577, 662047000], 26: [32267962, 1228626007], 27: [35564393, 3820165284], 28: [37181071, 2476977590], 29: [42559846, 2317722348], 30: [36607602, 3975899068], 31: [33118449, 1717373710], 32: [31627219, 1471283237], 33: [26049236, 619425311], 34: [27481372, 3463378182], 35: [26868428, 1662837330], 36: [22694714, 1707595204], 37: [30175380, 4133911907], 38: [23298141, 2300349101], 39: [31049571, 2666260184], 40: [29567146, 887673612]}
+          def download_episodes(start, end, key, archive_bytes):
+              archive = Path(f'part-{start}-{end}.zip')
+              download(f'https://cdn.creativeclaw.co/u/b3866ea4/zips/{key}.zip', archive, archive_bytes)
+              with zipfile.ZipFile(archive) as bundle:
+                  for number in range(start, end + 1):
+                      target = Path('episodes') / f'ep{number:02}.mp4'
+                      member = bundle.getinfo(f'episodes/thirteen-doors-ep{number:02}-1080p-suspense-small-subs.mp4')
+                      video_bytes, crc = episode_checks[number]
+                      assert (member.file_size, member.CRC) == (video_bytes, crc)
+                      # Reading the entire member verifies its payload against the pinned CRC.
+                      with bundle.open(member) as source, target.open('wb') as output:
+                          shutil.copyfileobj(source, output, 4 * 1024 ** 2)
+                      assert target.stat().st_size == video_bytes
+              archive.unlink()
+
+          archives = [
+              (1, 10, '1100fe64-0aa5-4c7f-9e92-d4a67ed22c6a', 304006283),
+              (11, 20, 'b80435ed-65fe-4f7c-a93f-724e2e6c23df', 285384934),
+              (21, 30, '36b702b3-9916-48a6-a9a4-01bda149a135', 316584241),
+              (31, 40, 'a6b02ad6-b231-449b-9acc-836754b87040', 281969290),
+          ]
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              jobs = [pool.submit(download_film)] + [pool.submit(download_episodes, *spec) for spec in archives]
+              for job in jobs:
+                  job.result()
+          PY
+      - name: Mix the score under the existing dialogue
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-score"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/production/feature_sound_mix.py" \
+            --film "$PWD/story.mp4" --episodes "$PWD/episodes" --output "$PWD/$MOVIE"
+      - name: Decode all media, verify every picture packet and chapter, and measure the mix
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-score"
+          /usr/bin/python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from fractions import Fraction
+          from pathlib import Path
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+
+          original, final = Path('story.mp4'), Path(os.environ['MOVIE'])
+          mix = json.loads(final.with_suffix('.mix.json').read_text())
+          assert mix['chapters_scored'] == 50, mix.get('chapters_scored')
+
+          def metadata(path):
+              return json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-show_chapters','-of','json',str(path)]))
+
+          def chapters(meta):
+              return [(Fraction(c['time_base']) * c['start'], Fraction(c['time_base']) * c['end'], c['tags']['title']) for c in meta['chapters']]
+
+          old, new = metadata(original), metadata(final)
+          assert len(new['chapters']) == 50 and chapters(new) == chapters(old)
+          oldvideo = next(s for s in old['streams'] if s['codec_type'] == 'video')
+          video = next(s for s in new['streams'] if s['codec_type'] == 'video')
+          assert (video['codec_name'], video['width'], video['height'], int(video['nb_frames'])) == ('h264', 1920, 1080, 72434)
+          assert abs(float(video['duration']) - float(oldvideo['duration'])) < .05
+          [audio] = [s for s in new['streams'] if s['codec_type'] == 'audio']
+          assert (audio['codec_name'], int(audio['sample_rate']), audio['channels']) == ('aac', 48000, 2)
+          assert abs(float(audio['duration']) - float(video['duration'])) < .075
+          assert abs(float(new['format']['duration']) - float(old['format']['duration'])) < .075
+
+          def picture_hash(path):
+              # Hash a complete ordered list of encoded packet lengths and payload SHA-256 values.
+              entries = subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_packets',
+                                                '-show_entries','packet=size,data_hash','-show_data_hash','sha256','-of','csv=p=0',str(path)])
+              assert entries.count(b'SHA256:') == 72434
+              return hashlib.sha256(entries).hexdigest()
+
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              before, after = pool.map(picture_hash, (original, final))
+          assert before == after, 'Encoded picture payload has changed'
+
+          decode = subprocess.run(['ffmpeg','-nostdin','-xerror','-err_detect','explode','-v','error','-threads','3','-i',str(final),
+                                   '-map','0:v:0','-map','0:a:0','-f','null','-'],stderr=subprocess.PIPE,check=True)
+          assert not decode.stderr.strip(), decode.stderr[-500:]
+          log = subprocess.run(['ffmpeg','-hide_banner','-nostdin','-nostats','-i',str(final),'-map','0:a:0','-af',
+                                'ebur128=peak=true:framelog=verbose','-f','null','-'],stderr=subprocess.PIPE,check=True).stderr.decode()
+          summary = log.rsplit('Summary:', 1)[-1]
+          loudness = float(re.search(r'I:\s*([-\d.]+)',summary)[1])
+          peak = float(re.search(r'Peak:\s*([-\d.]+)',summary)[1])
+          assert abs(loudness + 16) <= .90001 and peak < -.2, (loudness, peak)
+          with final.open('rb') as media:
+              digest = hashlib.file_digest(media, 'sha256').hexdigest()
+          Path(str(final)+'.sha256').write_text(digest+'  '+final.name+'\n')
+          print('SCORE_VERIFIED', json.dumps({'chapters_scored':50,'sha256':digest,'picture_packet_digest':after,'bytes':final.stat().st_size,
+                'duration':new['format']['duration'],'frames':72434,'chapters':50,'integrated_lufs':loudness,'true_peak_dbtp':peak}))
+          PY
+      - name: Publish the verified tension-score MP4
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-score"
+          if gh release view "$TD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TD_TAG" "$MOVIE" "$MOVIE.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TD_TAG" "$MOVIE" "$MOVIE.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title '《十三扇门》第1—50集 · 悬疑配乐修订版 · 林爱丽' \
+              --notes '单个1080p MP4，保留50个章节、演员原声、中英字幕及作者署名。与上一版逐个核对视频包和章节时间，并检查全片音画解码及响度。' --latest=false
+          fi
