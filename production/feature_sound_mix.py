@@ -25,7 +25,7 @@ def metadata(path):
 
 def decode(f, stream, length, dest):
     args = ['ffmpeg','-v','error','-nostdin','-y','-threads','1','-i',str(f),'-map',f'0:a:{stream}',
-            '-af',f'apad,atrim=end_sample={length}','-ar',str(RATE),'-ac','2','-f','f32le',str(dest)]
+            '-af',f'aresample={RATE},apad,atrim=end_sample={length}','-ar',str(RATE),'-ac','2','-f','f32le',str(dest)]
     subprocess.run(args, check=True)
     if dest.stat().st_size != 8 * length:
         raise ValueError(f'Incorrect PCM duration for {f}')

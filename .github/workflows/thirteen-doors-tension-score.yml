@@ -2,7 +2,13 @@ name: Thirteen Doors tension score
 'on':
   push:
     branches: [codex/thirteen-doors-tension-score-20261130]
-    paths: [.github/workflows/thirteen-doors-tension-score.yml]
+    paths:
+      - .github/workflows/thirteen-doors-tension-score.yml
+      - production/feature_sound_mix.py
+      - production/underscore.py
+      - production/music.py
+      - production/spotting.json
+      - production/dialogue_windows.json
   workflow_dispatch: {}
 permissions:
   contents: read
