@@ -1,0 +1,108 @@
+{
+  "edits": [
+    {
+      "target_start": 5054,
+      "frames": 46,
+      "source_start": 4908,
+      "crop": [
+        340,
+        216,
+        1216,
+        684
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-04.png"
+    },
+    {
+      "target_start": 12431,
+      "frames": 54,
+      "source_start": 10739,
+      "crop": [
+        400,
+        172,
+        1344,
+        756
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-09-line.png"
+    },
+    {
+      "target_start": 19991,
+      "frames": 13,
+      "source_start": 19829,
+      "crop": [
+        648,
+        294,
+        800,
+        450
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-14.png"
+    },
+    {
+      "target_start": 20004,
+      "frames": 27,
+      "source_start": 20031,
+      "crop": [
+        492,
+        148,
+        1216,
+        684
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-14.png"
+    },
+    {
+      "target_start": 30905,
+      "frames": 24,
+      "source_start": 6359,
+      "crop": [
+        526,
+        100,
+        1088,
+        612
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-22.png"
+    },
+    {
+      "target_start": 52190,
+      "frames": 22,
+      "source_start": 10755,
+      "crop": [
+        192,
+        160,
+        1408,
+        792
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-37.png"
+    },
+    {
+      "target_start": 52670,
+      "frames": 25,
+      "source_start": 11153,
+      "crop": [
+        144,
+        162,
+        1600,
+        900
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-37.png"
+    },
+    {
+      "target_start": 70011,
+      "frames": 24,
+      "source_start": 61646,
+      "crop": [
+        160,
+        160,
+        1536,
+        864
+      ],
+      "keep_target": [],
+      "overlay_png": "ink-49.png"
+    }
+  ]
+}

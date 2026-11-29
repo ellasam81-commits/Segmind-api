@@ -1,0 +1,167 @@
+name: Thirteen Doors payoff cut
+'on':
+  push:
+    branches: [codex/thirteen-doors-payoff-cut-20261130]
+    paths:
+      - .github/workflows/thirteen-doors-payoff-cut.yml
+      - production/payoff_cut.py
+      - production/pace_cut.py
+      - production/payoff/**
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: thirteen-doors-payoff-cut-20261130
+  cancel-in-progress: false
+jobs:
+  cut-check-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    env:
+      MOVIE: Thirteen-Doors-Episodes-01-50-Payoff-Cut-1080p.mp4
+      TD_TAG: thirteen-doors-payoff-cut-20261130
+      PREVIOUS_URL: https://github.com/ellasam81-commits/Segmind-api/releases/download/thirteen-doors-tension-score-20261130/Thirteen-Doors-Episodes-01-50-Tension-Score-1080p.mp4
+      PREVIOUS_SHA: 1bb186b0b85aac796720bfd8db5d03a2804dd391a3271a5803b0adeb6826ad58
+      PREVIOUS_BYTES: '1415772587'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install local media tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! /usr/bin/python3 -c 'import numpy, PIL' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y -qq ffmpeg python3-numpy python3-pil
+          fi
+      - name: Retrieve and authenticate the previous release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/td-payoff"
+          cd "$RUNNER_TEMP/td-payoff"
+          curl -fsSL --retry 4 --retry-all-errors --connect-timeout 20 --max-time 900 --output tension.mp4 "$PREVIOUS_URL"
+          test "$(stat -c '%s' tension.mp4)" = "$PREVIOUS_BYTES"
+          printf '%s  tension.mp4\n' "$PREVIOUS_SHA" | sha256sum --check -
+      - name: Render the revised cut from the released film
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-payoff"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/production/payoff_cut.py" --film "$PWD/tension.mp4" --output "$PWD/visual.mp4"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/production/pace_cut.py" --film "$PWD/visual.mp4" --output "$PWD/$MOVIE"
+      - name: Verify the intermediate original sound, conformed picture and soundtrack, chapters and full decode
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-payoff"
+          /usr/bin/python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from fractions import Fraction
+          from pathlib import Path
+          import hashlib
+          import json
+          import os
+          import subprocess
+
+          original, visual, final = Path('tension.mp4'), Path('visual.mp4'), Path(os.environ['MOVIE'])
+          def read_meta(path):
+              data = subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-show_streams',
+                                              '-show_chapters', '-of', 'json', str(path)])
+              return json.loads(data)
+
+          def chapters(meta):
+              return [(Fraction(c['time_base']) * c['start'], Fraction(c['time_base']) * c['end'], c['tags']['title'])
+                      for c in meta['chapters']]
+
+          def stream(meta, kind):
+              [track] = [s for s in meta['streams'] if s['codec_type'] == kind]
+              return track
+
+          def audio_hash(path):
+              entries = subprocess.check_output([
+                  'ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_packets', '-show_entries',
+                  'packet=pts,dts,duration,size,flags,data_hash:packet_side_data=side_data_type,skip_samples,discard_padding',
+                  '-show_data_hash', 'sha256', '-of', 'compact=p=0:nk=0', str(path)])
+              return entries.count(b'data_hash=SHA256:'), hashlib.sha256(entries).hexdigest()
+
+          def picture_hash(path):
+              return subprocess.check_output(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(path), '-map', '0:v:0',
+                                              '-c:v', 'copy', '-f', 'streamhash', '-hash', 'sha256', '-']).strip()
+
+          old, new = read_meta(original), read_meta(visual)
+          clock = chapters(new)
+          assert clock == chapters(old) and [c[2] for c in clock] == [f'第{i}集' for i in range(1, 51)]
+          audio, previous_audio = stream(new, 'audio'), stream(old, 'audio')
+          assert (audio['codec_name'], int(audio['sample_rate']), audio['channels']) == ('aac', 48000, 2)
+          assert str(audio['time_base']) == str(previous_audio['time_base'])
+          for key in ['start_pts', 'duration_ts', 'nb_frames']:
+              assert int(audio[key]) == int(previous_audio[key]), (key, audio[key], previous_audio[key])
+          video, previous_video = stream(new, 'video'), stream(old, 'video')
+          assert (video['codec_name'], video['width'], video['height'], video['pix_fmt']) == ('h264', 1920, 1080, 'yuv420p')
+          assert int(video['nb_frames']) == int(previous_video['nb_frames']) == 72434
+          assert abs(float(video['start_time']) - float(previous_video['start_time'])) < .003
+          assert abs(float(video['duration']) - float(previous_video['duration'])) < .05
+          assert abs(float(new['format']['duration']) - float(old['format']['duration'])) < .05
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              before, after = pool.map(audio_hash, (original, visual))
+              assert before == after and after[0] == int(audio['nb_frames']), ('AAC packet or timing change', before, after)
+              p0, p1 = pool.map(picture_hash, (original, visual))
+              assert p0 != p1, 'Unmodified picture stream'
+
+          plan = Path(os.environ['GITHUB_WORKSPACE'])/'production/payoff/pace.json'
+          cuts = json.loads(plan.read_text())['cuts']
+          report = json.loads(final.with_suffix('.pace.json').read_text())
+          result = read_meta(final)
+          reference_video, edited = stream(old, 'video'), stream(result, 'video')
+          original_times = sorted(int(row) for row in subprocess.check_output([
+              'ffprobe','-v','error','-select_streams','v:0','-show_entries','packet=pts','-of','csv=p=0',str(original)
+          ]).splitlines()) + [int(reference_video['duration_ts'])]
+          timebase = Fraction(reference_video['time_base'])
+          removed = [(original_times[a]*timebase, original_times[b]*timebase) for a,b in cuts]
+          def conformed(t):
+              trimmed = t - sum(max(0, min(t, b)-a) for a,b in removed)
+              return Fraction(round(trimmed*1000), 1000)
+          expected_chapters = [(conformed(a),conformed(b),title) for a,b,title in chapters(old)]
+          assert chapters(result) == expected_chapters
+          expected_frames = int(reference_video['nb_frames']) - sum(b-a for a,b in cuts)
+          assert int(edited['nb_frames']) == report['output_video_frames'] == expected_frames
+          assert (edited['codec_name'], edited['width'], edited['height'], edited['pix_fmt']) == ('h264',1920,1080,'yuv420p')
+          out_audio = stream(result,'audio')
+          assert (out_audio['codec_name'],int(out_audio['sample_rate']),out_audio['channels']) == ('aac',48000,2)
+          expected_duration = float(original_times[-1]*timebase - sum(b-a for a,b in removed))
+          assert abs(float(edited['duration'])-expected_duration) < .001 and abs(float(out_audio['duration'])-expected_duration)<.004
+          assert report['removed_frames'] == cuts and report['chapters'] == 50
+          assert len(report['audio_join_checks']) == len(cuts)*2
+          assert len(report['picture_join_checks']) == len(cuts)*2 and all(w['rgb_mae']<3 for w in report['picture_join_checks'])
+          assert all((w['correlation']>.96 and abs(w['offset_ms'])<=.3125) if 'correlation' in w else w['quiet_rms_error']<.0012
+                     for w in report['audio_join_checks'])
+          subprocess.run(['ffmpeg', '-nostdin', '-xerror', '-err_detect', 'explode', '-v', 'error', '-threads', '3',
+                          '-i', str(final), '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], check=True)
+          with final.open('rb') as media:
+              digest = hashlib.file_digest(media, 'sha256').hexdigest()
+          Path(str(final) + '.sha256').write_text(digest + '  ' + final.name + '\n')
+          print('PAYOFF_VERIFIED', json.dumps({'duration': result['format']['duration'], 'frames': expected_frames, 'chapters': len(clock),
+                'intermediate_audio_packets': after[0], 'intermediate_audio_sha256': after[1], 'intermediate_picture_hash': p1.decode('ascii'),
+                'removed_frames': cuts, 'audio_joins': report['audio_join_checks'],
+                'bytes': final.stat().st_size, 'sha256': digest}))
+          PY
+      - name: Release the verified single MP4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/td-payoff"
+          if gh release view "$TD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TD_TAG" "$MOVIE" "$MOVIE.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TD_TAG" "$MOVIE" "$MOVIE.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title '《十三扇门》第1—50集 · 反转剪辑版 · 林爱丽' \
+              --notes '单个1080p MP4，含50个章节、演员原声、悬疑配乐、中英字幕和作者署名。已按删减位置校正章节、核对接点两侧的原声同步，并完整解码。' --latest=false
+          fi
