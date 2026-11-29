@@ -1,0 +1,123 @@
+name: Thirteen Doors feature final cut
+'on':
+  push:
+    branches:
+    - codex/thirteen-doors-feature-final-20261129
+    paths:
+    - .github/workflows/thirteen-doors-feature-final.yml
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: thirteen-doors-feature-final-20261129
+  cancel-in-progress: false
+jobs:
+  edit-check-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+    - name: Check out final cut instructions
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - name: Install media tooling
+      run: |
+        set -euo pipefail
+        if ! command -v ffmpeg >/dev/null || ! /usr/bin/python3 -c 'import PIL, numpy, scipy' 2>/dev/null || [ ! -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]; then
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y -qq ffmpeg fonts-noto-cjk python3-numpy python3-scipy python3-pil
+        fi
+      shell: bash
+    - name: Read and CRC-check the original published episodes
+      run: |
+        /usr/bin/python3 - <<'PY'
+        sources=[{'first': 1, 'last': 10, 'bytes': 304006283, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/1100fe64-0aa5-4c7f-9e92-d4a67ed22c6a.zip'}, {'first': 11, 'last': 20, 'bytes': 285384934, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/b80435ed-65fe-4f7c-a93f-724e2e6c23df.zip'}, {'first': 21, 'last': 30, 'bytes': 316584241, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/36b702b3-9916-48a6-a9a4-01bda149a135.zip'}, {'first': 31, 'last': 40, 'bytes': 281969290, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/a6b02ad6-b231-449b-9acc-836754b87040.zip'}, {'first': 41, 'last': 45, 'bytes': 137936749, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/bd4a707b-88bc-4d54-ae54-4a4f623a986d.zip'}, {'first': 46, 'last': 50, 'bytes': 107927713, 'url': 'https://cdn.creativeclaw.co/u/b3866ea4/zips/939c320c-8ffb-4798-97a3-e80c42f99bfc.zip'}]
+        levels=[{'ep': 1, 'LUFS': -16.4, 'peak_dBTP': -0.9}, {'ep': 2, 'LUFS': -14.0, 'peak_dBTP': -0.9}, {'ep': 3, 'LUFS': -11.9, 'peak_dBTP': -0.8}, {'ep': 4, 'LUFS': -12.2, 'peak_dBTP': -0.7}, {'ep': 5, 'LUFS': -9.4, 'peak_dBTP': -0.5}, {'ep': 6, 'LUFS': -14.3, 'peak_dBTP': -0.7}, {'ep': 7, 'LUFS': -13.0, 'peak_dBTP': -0.7}, {'ep': 8, 'LUFS': -12.9, 'peak_dBTP': -0.8}, {'ep': 9, 'LUFS': -11.4, 'peak_dBTP': -0.7}, {'ep': 10, 'LUFS': -11.1, 'peak_dBTP': -0.7}, {'ep': 11, 'LUFS': -12.2, 'peak_dBTP': -0.5}, {'ep': 12, 'LUFS': -11.1, 'peak_dBTP': -0.3}, {'ep': 13, 'LUFS': -10.5, 'peak_dBTP': -0.7}, {'ep': 14, 'LUFS': -9.9, 'peak_dBTP': -0.6}, {'ep': 15, 'LUFS': -10.8, 'peak_dBTP': -0.8}, {'ep': 16, 'LUFS': -15.1, 'peak_dBTP': -0.8}, {'ep': 17, 'LUFS': -10.8, 'peak_dBTP': -0.7}, {'ep': 18, 'LUFS': -12.3, 'peak_dBTP': -0.9}, {'ep': 19, 'LUFS': -14.2, 'peak_dBTP': -0.8}, {'ep': 20, 'LUFS': -10.5, 'peak_dBTP': -0.8}, {'ep': 21, 'LUFS': -10.2, 'peak_dBTP': -0.6}, {'ep': 22, 'LUFS': -10.7, 'peak_dBTP': -0.5}, {'ep': 23, 'LUFS': -9.9, 'peak_dBTP': -0.6}, {'ep': 24, 'LUFS': -10.8, 'peak_dBTP': -0.8}, {'ep': 25, 'LUFS': -12.2, 'peak_dBTP': -0.8}, {'ep': 26, 'LUFS': -9.9, 'peak_dBTP': -0.8}, {'ep': 27, 'LUFS': -12.1, 'peak_dBTP': -0.6}, {'ep': 28, 'LUFS': -11.5, 'peak_dBTP': -0.7}, {'ep': 29, 'LUFS': -10.7, 'peak_dBTP': -0.8}, {'ep': 30, 'LUFS': -11.2, 'peak_dBTP': -0.8}, {'ep': 31, 'LUFS': -15.2, 'peak_dBTP': -0.7}, {'ep': 32, 'LUFS': -14.2, 'peak_dBTP': -0.7}, {'ep': 33, 'LUFS': -10.0, 'peak_dBTP': -0.7}, {'ep': 34, 'LUFS': -10.3, 'peak_dBTP': -0.8}, {'ep': 35, 'LUFS': -10.6, 'peak_dBTP': -0.7}, {'ep': 36, 'LUFS': -10.0, 'peak_dBTP': -0.4}, {'ep': 37, 'LUFS': -10.2, 'peak_dBTP': -0.7}, {'ep': 38, 'LUFS': -11.1, 'peak_dBTP': -0.7}, {'ep': 39, 'LUFS': -10.3, 'peak_dBTP': -0.7}, {'ep': 40, 'LUFS': -9.7, 'peak_dBTP': -0.8}, {'ep': 41, 'LUFS': -16.5, 'peak_dBTP': -1.0}, {'ep': 42, 'LUFS': -15.9, 'peak_dBTP': -1.1}, {'ep': 43, 'LUFS': -18.1, 'peak_dBTP': -1.2}, {'ep': 44, 'LUFS': -11.0, 'peak_dBTP': -1.0}, {'ep': 45, 'LUFS': -11.9, 'peak_dBTP': -1.0}, {'ep': 46, 'LUFS': -10.7, 'peak_dBTP': -1.0}, {'ep': 47, 'LUFS': -11.8, 'peak_dBTP': -1.5}, {'ep': 48, 'LUFS': -11.6, 'peak_dBTP': -1.0}, {'ep': 49, 'LUFS': -16.3, 'peak_dBTP': -1.1}, {'ep': 50, 'LUFS': -15.4, 'peak_dBTP': -1.3}]
+        from pathlib import Path
+        from concurrent.futures import ThreadPoolExecutor
+        import json,os,re,shutil,time,urllib.request,zipfile
+        p=Path(os.environ['RUNNER_TEMP'])/'td-feature-final'
+        d=p/'episodes'
+        d.mkdir(parents=True,exist_ok=True)
+        (p/'levels.json').write_text(json.dumps(levels))
+        def download(row):
+            target=p/f"sources-{row['first']:02}.zip"
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(row['url'],timeout=150)as r,target.open('wb') as w:
+                        shutil.copyfileobj(r,w,4*1024*1024)
+                    if target.stat().st_size!=row['bytes']:raise OSError('incomplete archive')
+                    break
+                except OSError:
+                    if attempt==2:raise
+                    time.sleep(2**attempt)
+            found=[]
+            with zipfile.ZipFile(target) as z:
+                for m in z.infolist():
+                    if not m.filename.lower().endswith('.mp4'):continue
+                    ep=int(re.search(r'ep(\d+)',m.filename,re.I)[1])
+                    assert row['first']<=ep<=row['last']
+                    f=d/f'ep{ep:02}.mp4'
+                    with z.open(m) as src, f.open('wb') as dest:shutil.copyfileobj(src,dest,4*1024*1024)
+                    assert f.stat().st_size==m.file_size
+                    found.append(ep)
+            assert sorted(found)==list(range(row['first'],row['last']+1))
+            target.unlink()
+            print('Extracted original episodes',row['first'],row['last'],flush=True)
+        with ThreadPoolExecutor(max_workers=3)as pool:list(pool.map(download,sources))
+
+        PY
+      shell: bash
+    - name: Edit story, picture, original dialogue, and chapters
+      run: |
+        set -euo pipefail
+        export TD_EDIT_ROOT="$RUNNER_TEMP/td-feature-final"
+        export TD_EPISODES="$TD_EDIT_ROOT/episodes"
+        export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+        /usr/bin/python3 production/thirteen_doors_feature_final.py
+      shell: bash
+    - name: Decode the entire deliverable and measure audio
+      run: |
+        /usr/bin/python3 - <<'PY'
+        import hashlib,json,os,re,subprocess
+        from pathlib import Path
+        p=Path(os.environ['RUNNER_TEMP'])/'td-feature-final'
+        report=json.loads((p/'master-result.json').read_text())
+        f=p/'delivery'/report['name']
+        log=p/'full-decode.log'
+        with log.open('wb') as w:
+            subprocess.run(['ffmpeg','-nostdin','-xerror','-err_detect','explode','-loglevel','error','-threads','3','-i',str(f),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,stdout=w,stderr=w)
+        assert not log.read_text().strip()
+        res=subprocess.run(['ffmpeg','-nostdin','-hide_banner','-nostats','-i',str(f),'-map','0:a:0','-af','ebur128=peak=true:framelog=verbose','-f','null','-'],capture_output=True,check=True).stderr.decode()
+        summary=res.split('Summary:')[-1]
+        lufs=float(re.search(r'I:\s*([-\d.]+)',summary)[1]);peak=float(re.search(r'Peak:\s*([-\d.]+)',summary)[1])
+        assert -17.3<lufs<-14.9 and peak<-.15,(lufs,peak)
+        h=hashlib.sha256()
+        with f.open('rb') as inp:
+            for chunk in iter(lambda:inp.read(4*1024**2),b''):h.update(chunk)
+        assert h.hexdigest()==report['sha256']
+        f.with_suffix('.mp4.sha256').write_text(h.hexdigest()+'  '+f.name+'\n')
+        for ep in (12,25,30,36):
+            s=json.loads((p/'render'/f'pocket-{ep}.json').read_text())
+            assert s['speech_correlation']>.6
+        print('FEATURE_VERIFIED',json.dumps(dict(**report,integrated_lufs=lufs,true_peak_dbtp=peak,full_decode='passed')),flush=True)
+        (p/'notes.md').write_text('《十三扇门》作者林爱丽。第1—50集悬疑终剪版，一个1080p MP4，保留50个章节和中英字幕。新剪开场和片尾，重剪放映厅与钟声停顿，调平各集响度，保留角色原声。画面源自480p动画。')
+
+        PY
+      shell: bash
+    - name: Publish verified MP4
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TD_TAG: thirteen-doors-feature-final-20261129
+      run: |
+        set -euo pipefail
+        film_dir="$RUNNER_TEMP/td-feature-final"
+        movie="$film_dir/delivery/Thirteen-Doors-Episodes-01-50-Final-Cut-1080p.mp4"
+        if gh release view "$TD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          gh release upload "$TD_TAG" "$movie" "$movie.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+        else
+          gh release create "$TD_TAG" "$movie" "$movie.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title '《十三扇门》第1—50集 · 悬疑终剪版 · 林爱丽' --notes-file "$film_dir/notes.md" --latest=false
+        fi
+      shell: bash
