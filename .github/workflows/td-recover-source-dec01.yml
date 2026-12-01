@@ -1,0 +1,36 @@
+name: Recover selected original Thirteen Doors source clips
+on:
+  push:
+    branches: [codex/thirteen-doors-source-recovery-20261201]
+    paths: ['.github/workflows/td-recover-source-dec01.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Read selected original runs and return their media references privately
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, urllib.request, urllib.error
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          public=serialization.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAq6LUDCQ4gD1XKiu5HvUL\nKM5B0krPKITRcwKhYO78BspPbkSmuxTuQGXANCY9mlWTcltYgP6Ksz35tJsJLp3I\n32zojVUAdsrrW8j8Kl4VgJ8E4UXavTyLGqV65LnTfNLO2USPLYlCZJR7FXI9Io0Z\nR7E6gP0VgWJUqzZmZUcmFtXU64lQoSaYO0bkmCTjWT/zjY3osie+AepEVHvUeOYc\n4aovHpQdfShSTuHgReCptcNbWGerG/yks2JOS7bShouoS4+IysKzNGj+D3o54KaE\n4YNKUVAZ0/ucRAMNu9VVkJ32q1xowk/uIlasGPX1IG6iliQeActdNmQrjEjx/9rq\nQr52TOu8Wpm6o5xjERibrU9T0Ax+hanCMDb4VCXMAyzye3oafNXTWp1Wxw48k3P9\nyfBrZiobPncECi1OAhQpW2oqfYmcvFxjruC/pDQAnAQii2KXuG/Zhic65E7VYOyc\nF4qJOVZwX6M4YhM0KeQF2bPPRqBrLT+pxyV1dzf3Ch9NAgMBAAE=\n-----END PUBLIC KEY-----".encode())
+          entries=[["e26p2_127875801429","run_01M6RG5JGJ4XYY6KESNG35GJX2"],["e26p3_127875801429","run_01M6RG69ABSG3RHVPYVKAR3P4M"],["e26p4_127875801429","run_01M6RG7GP68VNQCKYE74BSG71X"],["e27p4_127875801457","run_01M6RPBTXTVF5K9DMQXRR08K91"],["e27p5_127875801457","run_01M6RPCFFT6BMAAJBPDDD8NK4Y"],["e27p7_127875801457","run_01M6RPFJEV1E4CDSHAXEHHQ9PV"],["e27p8_127875801457","run_01M6RPGKK372WWR0G6XX662BZF"],["e33p2_128099683960","run_01M6S58A3FNG5VN5V30T6EESGQ"],["e33p7_128099683960","run_01M6S5BTW62SGWPRZWN2EHZMT9"],["e33p8_128099683960","run_01M6S5CGE2RWHGWC38VCYMAG81"],["e33p9_128099683960","run_01M6S5DZR5TTEBE4AZVDADGHAM"],["e34p6_128099684009","run_01M6S5TY6AQJJW4Z64FG0DAYTC"],["e34p7_128099684009","run_01M6S5VJ4M2BZZSNQJ3MGY5D4Z"],["e34p8_128099684009","run_01M6S5W57QQMDHX2QMXGEAF411"],["e34p9_128099684009","run_01M6S5WSJ8YNY1ZWK027RV2VAG"],["e33p7_128122307573","run_01M6S7K8EG6XNRQSKNG37K41V8"],["e32p5_128099683947","run_01M6S5C1GBYQXWX4SE31Y3S52Y"],["e32p6_128099683947","run_01M6S5CNYRR8XBVRB38Y4JK6FG"],["e13p9_127129897801","run_01M6NJVA4T5ZRFP90BP9RSWRKG"],["e20p4_127504215648","run_01M6PNW8450E1KZ192DFF832J0"],["e20p4_127412117930","run_01M6PJAE2XBEXXTY5Q2QS2BDGN"],["e3p2","run_01M6MXYVPHHSS12R9TCKXBH70F"]]
+          data={}
+          for tag,rid in entries:
+              req=urllib.request.Request("https://api.protoface.com/v1/runs/"+rid,headers={"Authorization":"Bearer "+os.environ["PROTOFACE_API_KEY"]})
+              try:
+                  with urllib.request.urlopen(req,timeout=20) as response: obj=json.load(response)
+                  url=(obj.get("video") or {}).get("url") or next((o.get("file",{}).get("url") for o in obj.get("outputs",[]) if o.get("modality")=="video"),None)
+                  if url and url.startswith("https://"): data[tag]=url
+                  print(tag, "media reference retrieved" if tag in data else "no media reference",flush=True)
+              except urllib.error.HTTPError as ex: print(tag, "provider status", ex.code,flush=True)
+          key=AESGCM.generate_key(bit_length=256)
+          nonce=os.urandom(12)
+          blob=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))+nonce+AESGCM(key).encrypt(nonce,json.dumps(data).encode(),b'td-source-dec01')
+          print("TD_RECEIPT="+base64.b64encode(blob).decode())
+          PY
