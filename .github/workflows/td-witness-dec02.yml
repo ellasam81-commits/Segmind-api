@@ -1,0 +1,69 @@
+name: Thirteen Doors witness scenes
+on:
+  push:
+    branches: [codex/thirteen-doors-witness-20261202]
+    paths: ['.github/workflows/td-witness-dec02.yml']
+permissions: {}
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - run: python -m pip -q install imageio-ffmpeg cryptography
+      - name: Animate six original five-second inserts and seal delivery references
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PYTHON'
+          import base64, concurrent.futures, json, os, shutil, subprocess, time, urllib.request
+          import imageio_ffmpeg
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          model='minimax/minimax-h3'
+          def request(path, body=None, idem=None):
+              h={'Authorization':'Bearer '+os.environ['PROTOFACE_API_KEY']}
+              if body is not None:h.update({'Content-Type':'application/json','Idempotency-Key':idem})
+              req=urllib.request.Request('https://api.protoface.com/v1/'+path,data=json.dumps(body).encode() if body is not None else None,headers=h)
+              with urllib.request.urlopen(req,timeout=80) as response:return json.load(response)
+          public=serialization.load_pem_public_key('-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAq6LUDCQ4gD1XKiu5HvUL\nKM5B0krPKITRcwKhYO78BspPbkSmuxTuQGXANCY9mlWTcltYgP6Ksz35tJsJLp3I\n32zojVUAdsrrW8j8Kl4VgJ8E4UXavTyLGqV65LnTfNLO2USPLYlCZJR7FXI9Io0Z\nR7E6gP0VgWJUqzZmZUcmFtXU64lQoSaYO0bkmCTjWT/zjY3osie+AepEVHvUeOYc\n4aovHpQdfShSTuHgReCptcNbWGerG/yks2JOS7bShouoS4+IysKzNGj+D3o54KaE\n4YNKUVAZ0/ucRAMNu9VVkJ32q1xowk/uIlasGPX1IG6iliQeActdNmQrjEjx/9rq\nQr52TOu8Wpm6o5xjERibrU9T0Ax+hanCMDb4VCXMAyzye3oafNXTWp1Wxw48k3P9\nyfBrZiobPncECi1OAhQpW2oqfYmcvFxjruC/pDQAnAQii2KXuG/Zhic65E7VYOyc\nF4qJOVZwX6M4YhM0KeQF2bPPRqBrLT+pxyV1dzf3Ch9NAgMBAAE=\n-----END PUBLIC KEY-----\n'.encode())
+          def seal(name,payload):
+              key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+              wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+              encrypted=AESGCM(key).encrypt(nonce,json.dumps(payload).encode(),b'td-witness-dec02')
+              print('WITNESS_RECEIPT_'+name+'='+base64.b64encode(wrapped+nonce+encrypted).decode(),flush=True)
+          jobs=[
+           ('photo',824.86,'Locked overhead on this particular desk, the boy photo with its handwritten X and the same fixed black pen. A slender adult hand enters from the right and places a second plain completely blank sheet of photo paper beside the old print, the same size, leaving a visible gap. Fingers withdraw completely. Only the added paper moves, both sheets lie flat, no camera movement.'),
+           ('pack',820.57,'An Ning, exactly the same adult dark-haired woman from the first frame, glances down and carefully slips a small old square photograph into a simple unmarked tan paper evidence sleeve at chest height. Keep this quiet human action restrained. Medium close shot with a slight tilt following the hands; no dialogue, lips at rest.'),
+           ('corridor',1905.34,'Preserve the exact adult woman An Ning, existing jacket and corridor. In a quiet medium close-up she reaches inside her own coat, draws out ONE worn plain tan paper photograph sleeve then looks from it towards the man outside the frame. An interrupted decision, restrained fear. Only her natural hands, no speech.'),
+           ('stop',812.96,'Tight macro on hands in the line-drawn dark anime style of this original. A hand holding a black fountain pen pauses just above a small plain blank off-white witness slip laid over a kraft photo envelope. It nearly touches the paper but stops, slowly lifts away. Focus stays on the nib and the unmarked paper; no writing and no visible words.'),
+           ('desk',2937.6,'Continue the same adult An Ning by the same blue night window. Seated at the desk she gently takes a worn flat kraft photo sleeve from the open ledger, lays it beside the ledger and opens the flap. Intimate medium shot. Her lips are at rest; all motion is in her eyes and hands. Keep exact character design, light and perspective.'),
+           ('file',2936.88,'A quiet insert in the same nocturnal room and anime line drawing. Camera tilts down from the established woman to her hands. She carefully puts a small off-white witness slip into the brown paper sleeve, folds the flap over it, and lays it inside the open ledger. Only one person, two hands, one small envelope. End on her hand still on the closed flap.')
+          ]
+          catalog=request('models/'+model);price=catalog['pricing']
+          each=float(price['qualities']['480p']['credits_per_second'])*5+float(next(a for a in price['add_ons'] if a['id']=='reference_image')['by_quality']['480p']['credits_each'])
+          if not catalog['available'] or each>8:raise RuntimeError('Requested model or price unavailable')
+          quota=request('billing/quota')
+          if float(quota['balance_credits'])<each*len(jobs):raise RuntimeError('Insufficient credits for this bounded batch')
+          print('Native takes:',len(jobs),'maximum quoted total:',each*len(jobs),flush=True)
+          with urllib.request.urlopen('https://cdn.creativeclaw.co/u/b3866ea4/videos/8f991055-8d26-48b3-9052-30d231300e62.mp4',timeout=120) as source,open('source.mp4','wb') as target:shutil.copyfileobj(source,target)
+          def make_shot(job):
+              name,t,prompt=job
+              frame=subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(),'-v','error','-ss',str(t),'-i','source.mp4','-vf','crop=722:406:68:62,scale=854:480','-frames:v','1','-c:v','mjpeg','-f','image2pipe','-'])
+              body={'first_frame':'data:image/jpeg;base64,'+base64.b64encode(frame).decode(),'prompt':'One continuous five-second shot. Match the original restrained hand-drawn 2D Chinese mystery animation in the reference, the exact faces if present, believable human gesturing. '+prompt+' No subtitles, lettering, watermarks, camera shake or cuts.','duration_seconds':5,'quality':'480p','aspect_ratio':'16:9','generate_audio':False,'enhance_prompt':False}
+              receipt=request('run/'+model,body,'td-witness-20261202-v1-'+name);rid=receipt['id']
+              print('ACCEPTED',name,rid,flush=True)
+              for _ in range(210):
+                  try:state=request('runs/'+rid+'/status')['status']
+                  except (TimeoutError,OSError):time.sleep(6);continue
+                  if state=='completed':break
+                  if state in ('failed','canceled'):raise RuntimeError(name+' '+state)
+                  time.sleep(6)
+              else:raise RuntimeError(name+' polling deadline; resume '+rid)
+              result=request('runs/'+rid)
+              url=(result.get('video') or {}).get('url') or next(o['file']['url'] for o in result['outputs'] if o['modality']=='video')
+              print('COMPLETED',name,rid,'credits',result.get('credits'),flush=True);seal(name,{'name':name,'run':rid,'url':url,'credits':result.get('credits')})
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              tasks=[pool.submit(make_shot,j) for j in jobs]
+              for task in concurrent.futures.as_completed(tasks):task.result()
+          PYTHON
