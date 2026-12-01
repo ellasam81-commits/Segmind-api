@@ -1,0 +1,36 @@
+name: Recover source versions of the recorder insert
+on:
+  push:
+    branches: [codex/thirteen-doors-source-recovery-20261201]
+    paths: ['.github/workflows/td-recover-recorder-dec01.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Read selected original runs and return their media references privately
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, urllib.request, urllib.error
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          public=serialization.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAq6LUDCQ4gD1XKiu5HvUL\nKM5B0krPKITRcwKhYO78BspPbkSmuxTuQGXANCY9mlWTcltYgP6Ksz35tJsJLp3I\n32zojVUAdsrrW8j8Kl4VgJ8E4UXavTyLGqV65LnTfNLO2USPLYlCZJR7FXI9Io0Z\nR7E6gP0VgWJUqzZmZUcmFtXU64lQoSaYO0bkmCTjWT/zjY3osie+AepEVHvUeOYc\n4aovHpQdfShSTuHgReCptcNbWGerG/yks2JOS7bShouoS4+IysKzNGj+D3o54KaE\n4YNKUVAZ0/ucRAMNu9VVkJ32q1xowk/uIlasGPX1IG6iliQeActdNmQrjEjx/9rq\nQr52TOu8Wpm6o5xjERibrU9T0Ax+hanCMDb4VCXMAyzye3oafNXTWp1Wxw48k3P9\nyfBrZiobPncECi1OAhQpW2oqfYmcvFxjruC/pDQAnAQii2KXuG/Zhic65E7VYOyc\nF4qJOVZwX6M4YhM0KeQF2bPPRqBrLT+pxyV1dzf3Ch9NAgMBAAE=\n-----END PUBLIC KEY-----".encode())
+          entries=[["e13p9_42042461769","run_01M6P4NZDGK886AGT330WAQRJN"],["e13p9_42058752494","run_01M6P6P12EFY14SWQXFVYS0Q81"]]
+          data={}
+          for tag,rid in entries:
+              req=urllib.request.Request("https://api.protoface.com/v1/runs/"+rid,headers={"Authorization":"Bearer "+os.environ["PROTOFACE_API_KEY"]})
+              try:
+                  with urllib.request.urlopen(req,timeout=20) as response: obj=json.load(response)
+                  url=(obj.get("video") or {}).get("url") or next((o.get("file",{}).get("url") for o in obj.get("outputs",[]) if o.get("modality")=="video"),None)
+                  if url and url.startswith("https://"): data[tag]=url
+                  print(tag, "media reference retrieved" if tag in data else "no media reference",flush=True)
+              except urllib.error.HTTPError as ex: print(tag, "provider status", ex.code,flush=True)
+          key=AESGCM.generate_key(bit_length=256)
+          nonce=os.urandom(12)
+          blob=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))+nonce+AESGCM(key).encrypt(nonce,json.dumps(data).encode(),b'td-source-dec01')
+          print("TD_RECEIPT="+base64.b64encode(blob).decode())
+          PY
