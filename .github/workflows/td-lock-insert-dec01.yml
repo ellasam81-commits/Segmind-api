@@ -1,0 +1,55 @@
+name: Animate the reviewed lock insert
+on:
+  push:
+    branches: [codex/thirteen-doors-source-recovery-20261201]
+    paths: ['.github/workflows/td-lock-insert-dec01.yml']
+permissions: {}
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - run: python -m pip -q install imageio-ffmpeg cryptography
+      - name: Animate the source frame once and return the private result reference
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os, time, json, base64, subprocess, urllib.request, urllib.error, imageio_ffmpeg
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          def call(path,body=None):
+              headers={"Authorization":"Bearer "+os.environ["PROTOFACE_API_KEY"]}
+              if body: headers.update({"Content-Type":"application/json","Idempotency-Key":"td-20261201-lock-insert-one-v1"})
+              req=urllib.request.Request("https://api.protoface.com/v1/"+path,data=json.dumps(body).encode() if body else None,headers=headers)
+              with urllib.request.urlopen(req,timeout=75) as r:return json.load(r)
+          model=call("models/minimax/minimax-h3")
+          pr=model["pricing"]
+          base=float(pr["qualities"]["480p"]["credits_per_second"])*5
+          image_rule=next(a for a in pr["add_ons"] if a["id"]=="reference_image")["by_quality"]["480p"]
+          maximum=base+float(image_rule["credits_each"])
+          assert model["available"] and maximum<=8
+          assert call("billing/quota")["balance_credits"]>=maximum
+          url="https://cdn.creativeclaw.co/u/b3866ea4/videos/8f991055-8d26-48b3-9052-30d231300e62.mp4"
+          with urllib.request.urlopen(url,timeout=60) as f,open("reference.mp4","wb") as out:
+              import shutil; shutil.copyfileobj(f,out)
+          jpeg=subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(),"-v","error","-ss","2871.2","-i","reference.mp4","-vf","crop=752:424:94:54,scale=864:480","-frames:v","1","-c:v","mjpeg","-f","image2pipe","-"])
+          body={"first_frame":"data:image/jpeg;base64,"+base64.b64encode(jpeg).decode(),"prompt":"A single uninterrupted locked-off shot in the exact restrained 2D anime drawing of the opening frame. The hand already grips the hollow four-lobed brass key inserted into the dark door. Show one deliberate, clearly visible quarter turn about the long axis of the horizontal shaft, fingertips, bow and wrist rotating together in perspective until a firm stop. Hold the final turned position for the last second. Keep the lock plate, door and camera perfectly still. The metal remains rigid, the holes stay open. One movement only. Silent shot, no text, no cuts.","duration_seconds":5,"quality":"480p","aspect_ratio":"16:9","generate_audio":False,"enhance_prompt":False}
+          res=call("run/minimax/minimax-h3",body)
+          rid=res["id"]
+          print("Accepted lock insert",rid,"estimated credits",res.get("credit_estimate"),flush=True)
+          for _ in range(150):
+              st=call("runs/"+rid+"/status")["status"]
+              if st=="completed":break
+              if st in ("failed","canceled"):raise RuntimeError(st)
+              time.sleep(8)
+          else:raise RuntimeError("Polling limit reached for accepted run")
+          res=call("runs/"+rid)
+          url=(res.get("video") or {}).get("url") or next(o["file"]["url"] for o in res["outputs"] if o["modality"]=="video")
+          print("Final credit receipt",res.get("credits"),flush=True)
+          public=serialization.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAq6LUDCQ4gD1XKiu5HvUL\nKM5B0krPKITRcwKhYO78BspPbkSmuxTuQGXANCY9mlWTcltYgP6Ksz35tJsJLp3I\n32zojVUAdsrrW8j8Kl4VgJ8E4UXavTyLGqV65LnTfNLO2USPLYlCZJR7FXI9Io0Z\nR7E6gP0VgWJUqzZmZUcmFtXU64lQoSaYO0bkmCTjWT/zjY3osie+AepEVHvUeOYc\n4aovHpQdfShSTuHgReCptcNbWGerG/yks2JOS7bShouoS4+IysKzNGj+D3o54KaE\n4YNKUVAZ0/ucRAMNu9VVkJ32q1xowk/uIlasGPX1IG6iliQeActdNmQrjEjx/9rq\nQr52TOu8Wpm6o5xjERibrU9T0Ax+hanCMDb4VCXMAyzye3oafNXTWp1Wxw48k3P9\nyfBrZiobPncECi1OAhQpW2oqfYmcvFxjruC/pDQAnAQii2KXuG/Zhic65E7VYOyc\nF4qJOVZwX6M4YhM0KeQF2bPPRqBrLT+pxyV1dzf3Ch9NAgMBAAE=\n-----END PUBLIC KEY-----".encode())
+          key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+          blob=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))+nonce+AESGCM(key).encrypt(nonce,json.dumps({"lock":url}).encode(),b'td-source-dec01')
+          print("TD_RECEIPT="+base64.b64encode(blob).decode())
+          PY
