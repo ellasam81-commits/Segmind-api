@@ -1,0 +1,62 @@
+name: Thirteen Doors physical continuity
+on:
+  push:
+    branches: [codex/thirteen-doors-action-polish-20261202]
+    paths: ['.github/workflows/td-action-polish-dec02.yml']
+permissions: {}
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - run: python -m pip -q install imageio-ffmpeg cryptography
+      - name: Generate original-camera performance inserts
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PYTHON'
+          import base64, concurrent.futures, json, os, shutil, subprocess, time, urllib.request
+          import imageio_ffmpeg
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          model='minimax/minimax-h3'
+          def request(path, body=None, idem=None):
+              h={'Authorization':'Bearer '+os.environ['PROTOFACE_API_KEY']}
+              if body is not None:h.update({'Content-Type':'application/json','Idempotency-Key':idem})
+              req=urllib.request.Request('https://api.protoface.com/v1/'+path,data=json.dumps(body).encode() if body is not None else None,headers=h)
+              with urllib.request.urlopen(req,timeout=80) as response:return json.load(response)
+          public=serialization.load_pem_public_key('-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAq6LUDCQ4gD1XKiu5HvUL\nKM5B0krPKITRcwKhYO78BspPbkSmuxTuQGXANCY9mlWTcltYgP6Ksz35tJsJLp3I\n32zojVUAdsrrW8j8Kl4VgJ8E4UXavTyLGqV65LnTfNLO2USPLYlCZJR7FXI9Io0Z\nR7E6gP0VgWJUqzZmZUcmFtXU64lQoSaYO0bkmCTjWT/zjY3osie+AepEVHvUeOYc\n4aovHpQdfShSTuHgReCptcNbWGerG/yks2JOS7bShouoS4+IysKzNGj+D3o54KaE\n4YNKUVAZ0/ucRAMNu9VVkJ32q1xowk/uIlasGPX1IG6iliQeActdNmQrjEjx/9rq\nQr52TOu8Wpm6o5xjERibrU9T0Ax+hanCMDb4VCXMAyzye3oafNXTWp1Wxw48k3P9\nyfBrZiobPncECi1OAhQpW2oqfYmcvFxjruC/pDQAnAQii2KXuG/Zhic65E7VYOyc\nF4qJOVZwX6M4YhM0KeQF2bPPRqBrLT+pxyV1dzf3Ch9NAgMBAAE=\n-----END PUBLIC KEY-----\n'.encode())
+          def seal(name,payload):
+              key=AESGCM.generate_key(bit_length=256);nonce=os.urandom(12)
+              wrapped=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
+              encrypted=AESGCM(key).encrypt(nonce,json.dumps(payload).encode(),b'td-polish-action')
+              print('POLISH_RECEIPT_'+name+'='+base64.b64encode(wrapped+nonce+encrypted).decode(),flush=True)
+          jobs=[('wide', 741.85, 'A locked wide full-length two-shot of the SAME two black-haired adult men and existing night apartment, warm practical lamp. The detective at screen LEFT wears the brown crossbody bag. The double at screen RIGHT holds ONE small black rectangular cassette recorder by its handle low at his waist. Widen naturally at once to show floor, both pairs of shoes, knees and faces. Single continuous three-beat action: right man pulls the recorder toward his chest and leans back on his rear heel; left detective plants his left foot, steps forward, grabs the same recorder, twists his torso and pulls it to his left hip. The right hand releases and the right man takes a balancing step back. End with only the detective holding it. No hitting or falls. Human balance, early anticipation, legible contact, screen direction constant. No long stare.'), ('angle', 719.05, 'Same paired adult black-haired men in the original apartment. Stable low three-quarter wide FULL BODY view looking toward both men, entire feet visible, unobstructed, no dialogue. The bag strap identifies the detective at screen left. At first the man on the right is cradling a single palm-sized black cassette recorder with a little carrying handle. He turns his shoulder to guard it. The detective on the left takes one motivated low step, plants his shoe, reaches once, pulls the recorder away, and pivots away WITH the recorder; the right mans knee bends to recover balance and his empty hand stays open. Both stay on their sides of the axis. Short natural continuous animated action, do not exchange outfits or duplicate the object.'), ('officer', 1855.25, 'Keep the exact adult male officer in the reference with his angular approximately 28-year-old face, same dark uniform and shoulders, swept back hair with a single loose forelock. A tight archival moving shot of this officer makes the patrolman identifiable: stern and alert, silent, lift eyes towards camera, single small head movement, dim firelight from doorway, desaturated teal shadows. Same original two dimensional Chinese mystery animation. No other visible people, no lettering. No dialogue.')]
+          catalog=request('models/'+model);price=catalog['pricing']
+          each=float(price['qualities']['480p']['credits_per_second'])*5+float(next(a for a in price['add_ons'] if a['id']=='reference_image')['by_quality']['480p']['credits_each'])
+          if not catalog['available'] or each>8:raise RuntimeError('Requested model or price unavailable')
+          quota=request('billing/quota')
+          if float(quota['balance_credits'])<each*len(jobs):raise RuntimeError('Insufficient credits for this bounded batch')
+          print('Native takes:',len(jobs),'maximum quoted total:',each*len(jobs),flush=True)
+          with urllib.request.urlopen('https://cdn.creativeclaw.co/u/b3866ea4/videos/8f991055-8d26-48b3-9052-30d231300e62.mp4',timeout=120) as source,open('source.mp4','wb') as target:shutil.copyfileobj(source,target)
+          def make_shot(job):
+              name,t,prompt=job
+              frame=subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(),'-v','error','-ss',str(t),'-i','source.mp4','-vf','crop=722:406:68:62,scale=854:480','-frames:v','1','-c:v','mjpeg','-f','image2pipe','-'])
+              body={'first_frame':'data:image/jpeg;base64,'+base64.b64encode(frame).decode(),'prompt':'One continuous five-second shot. Match the original restrained hand-drawn 2D Chinese mystery animation in the reference, the exact faces if present, believable human gesturing. '+prompt+' No subtitles, lettering, watermarks, camera shake or cuts.','duration_seconds':5,'quality':'480p','aspect_ratio':'16:9','generate_audio':False,'enhance_prompt':False}
+              receipt=request('run/'+model,body,'td-polish-action-20261202-v1-'+name);rid=receipt['id']
+              print('ACCEPTED',name,rid,flush=True)
+              for _ in range(210):
+                  try:state=request('runs/'+rid+'/status')['status']
+                  except (TimeoutError,OSError):time.sleep(6);continue
+                  if state=='completed':break
+                  if state in ('failed','canceled'):raise RuntimeError(name+' '+state)
+                  time.sleep(6)
+              else:raise RuntimeError(name+' polling deadline; resume '+rid)
+              result=request('runs/'+rid)
+              url=(result.get('video') or {}).get('url') or next(o['file']['url'] for o in result['outputs'] if o['modality']=='video')
+              print('COMPLETED',name,rid,'credits',result.get('credits'),flush=True);seal(name,{'name':name,'run':rid,'url':url,'credits':result.get('credits')})
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              tasks=[pool.submit(make_shot,j) for j in jobs]
+              for task in concurrent.futures.as_completed(tasks):task.result()
+          PYTHON
