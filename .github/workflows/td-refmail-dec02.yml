@@ -1,0 +1,26 @@
+name: Prepare protected frame transfer
+on:
+  push:
+    branches: [codex/thirteen-doors-action-polish-20261202]
+    paths: ['.github/workflows/td-refmail-dec02.yml']
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python -m pip -q install cryptography
+      - name: Prepare a temporary public key for the three reference frames
+        env:
+          RENDER_CREDENTIAL: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, os, hashlib
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          p=X25519PrivateKey.generate()
+          nonce=os.urandom(12)
+          ctx=b"thirteen-doors/polish/protected-reference/v1"
+          key=hashlib.sha256(ctx+b"\0"+os.environ['RENDER_CREDENTIAL'].encode()).digest()
+          print("FRAME_PUBLIC="+base64.b64encode(p.public_key().public_bytes_raw()).decode())
+          print("FRAME_SEALED="+base64.b64encode(nonce+AESGCM(key).encrypt(nonce,p.private_bytes_raw(),ctx)).decode())
+          PY
