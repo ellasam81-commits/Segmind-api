@@ -1,0 +1,239 @@
+name: Monster pilot reference animation
+on:
+  push:
+    branches: [codex/monster-pilot-dec03]
+    paths: ['.github/workflows/monster-pilot-dec03.yml']
+permissions: {}
+jobs:
+  animate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - run: python -m pip -q install requests cryptography
+      - name: Render 480p video and seal delivery receipts
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python - <<'PYTHON'
+          import base64
+          import concurrent.futures
+          import hashlib
+          import io
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import time
+          import zipfile
+          
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding, rsa
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import requests
+          
+          BASE = "https://api.protoface.com/v1"
+          H3 = "minimax/minimax-h3"
+          SPEECH = "bytedance/seed-speech-tts-2.0"
+          REPO = "ellasam81-commits/Segmind-api"
+          BRANCH = "codex/monster-pilot-dec03"
+          PUBLIC_ROOT = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/monster-pilot-transfer"
+          CONTEXT = b"monster-pilot-dec03-v1"
+          AUTH = {"Authorization": "Bearer " + os.environ["PROTOFACE_API_KEY"]}
+          OAEP = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+          DELIVERY_PUBLIC_KEY = serialization.load_pem_public_key(b'-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtoMt6v4MDldL6BtgZ+rL\nPFBZDIFGhTU2eql8zsKmeUcRp4ZK26rR9AkGYhC6Tk0q8Osrwd5yVtwQasMDxCMD\n/k6FTwVzaijX9pzJOxr200Cf9dsuqJ/ZiqGMcHz3bly1D7KiusQhb2xKW1yDOXaX\nvPH6RaXgx5X44qsdP+nszTOqV00gYZVTFlltCKnw96Bwx0tQezLeMQf6z4U8REvH\nv+/dqTBWJKxRybjz9EcQ14sbyliMziqFZ4/ErBUBnbnEBJr5qddlBnRSdNl92cnI\nMl0+rgVurEgZ9rVb1M12c7pH5eLk1PCzjOBNyPb/n/sycGh8wklMRvIHItXJZMkD\n+ehiVjms9uCBLFm7+hqlYBhHapIydkEmK4JO44JY0f28qvC82pH3NOY3sm5PW5xG\npS8h+rRRo/kAO7wjSekLI7gkqkQ9JJMqUzVJhbdfSoAilZJHlhdoEFVqCW4h4Zem\nwrUkZY6QKmRSd/c8dL6bS+6C8vD0YYXt7CYRMHCwvL2nAgMBAAE=\n-----END PUBLIC KEY-----\n')
+          
+          
+          def publish(label, obj):
+              key = AESGCM.generate_key(bit_length=256)
+              nonce = os.urandom(12)
+              data = AESGCM(key).encrypt(nonce, json.dumps(obj).encode(), CONTEXT)
+              encrypted = DELIVERY_PUBLIC_KEY.encrypt(key, OAEP) + nonce + data
+              print("MONSTER_RECEIPT_" + label + "=" + base64.b64encode(encrypted).decode(), flush=True)
+          
+          
+          def request(method, path, **kwargs):
+              response = requests.request(method, BASE + "/" + path, headers=AUTH | kwargs.pop("headers", {}), timeout=60, **kwargs)
+              if response.ok:
+                  return response.json()
+              try:
+                  error = response.json().get("error", {})
+                  detail = error.get("code", "unknown") if isinstance(error, dict) else "unknown"
+              except ValueError:
+                  detail = "unknown"
+              raise RuntimeError(f"Protoface {path.split('/')[0]}: HTTP {response.status_code}, {detail}")
+          
+          
+          def wait_for_payload(private):
+              endpoint = PUBLIC_ROOT + "/manifest.json"
+              for _ in range(110):
+                  try:
+                      response = requests.get(endpoint, params={"t": time.time_ns()}, timeout=15)
+                      if response.status_code != 404:
+                          response.raise_for_status()
+                          manifest = response.json()
+                          pieces = [
+                              requests.get(PUBLIC_ROOT + "/" + name, timeout=25)
+                              for name in manifest["parts"]
+                          ]
+                          for piece in pieces:
+                              piece.raise_for_status()
+                          encrypted = b"".join(piece.content for piece in pieces)
+                          if hashlib.sha256(encrypted).hexdigest() != manifest["sha256"]:
+                              raise ValueError("Encrypted input digest mismatch")
+                          size = private.key_size // 8
+                          key = private.decrypt(encrypted[:size], OAEP)
+                          clear = AESGCM(key).decrypt(encrypted[size:size+12], encrypted[size+12:], CONTEXT)
+                          return zipfile.ZipFile(io.BytesIO(clear))
+                  except requests.RequestException:
+                      pass
+                  time.sleep(8)
+              raise RuntimeError("Encrypted input did not arrive within the wait window")
+          
+          
+          def get_addon(pricing, name):
+              for item in pricing["add_ons"]:
+                  if item["id"] == name:
+                      return float(item["by_quality"]["480p"]["credits_each"])
+              raise RuntimeError("No published credit quote for " + name)
+          
+          
+          def upload(name, raw, mode, mime):
+              return request("POST", "assets", files={"file": (name, raw, mime)}, data={"modality": mode})["id"]
+          
+          
+          def run(model, label, body, modality):
+              receipt = request("POST", "run/" + model, json=body,
+                                headers={"Idempotency-Key": "monster-pilot-dec03-v1-" + label})
+              ident = receipt["id"]
+              print("MONSTER_SUBMITTED", label, ident, flush=True)
+              for _ in range(228):
+                  try:
+                      state = request("GET", "runs/" + ident + "/status")["status"]
+                  except requests.RequestException:
+                      time.sleep(5)
+                      continue
+                  if state in ("completed", "failed", "canceled"):
+                      result = request("GET", "runs/" + ident)
+                      if state != "completed":
+                          err = result.get("error", {})
+                          code = err.get("code", "unknown") if isinstance(err, dict) else "unknown"
+                          publish(label, {"label": label, "state": state, "run": ident, "error": err})
+                          raise RuntimeError(f"{label} {state}: {code}")
+                      for out in result.get("outputs", []):
+                          if out.get("modality") == modality:
+                              media = out["file"]
+                              return {"id": ident, "url": media["url"], "credits": result.get("credits")}
+                      if isinstance(result.get(modality), dict) and result[modality].get("url"):
+                          return {"id": ident, "url": result[modality]["url"], "credits": result.get("credits")}
+                      raise RuntimeError(f"{label} has no expected output")
+                  time.sleep(5)
+              raise RuntimeError(f"{label} still pending: {ident}")
+          
+          
+          VOICE = {
+              "阿满": ("bonnie_zh", 1.7, "清澈、年轻的女孩音色，自然地向父亲说话，清楚咬字，像现场对白。"),
+              "周阿三": ("felix_zh", -0.7, "四十出头的父亲，温和偏低的自然说话音色，清楚有气息，像电影现场对话。"),
+          }
+          
+          
+          def voice_reference(beat):
+              speaker, span, words = beat["line"].split("｜")
+              start, stop = map(float, span.split("–"))
+              voice, pitch, acting = VOICE[speaker]
+              timing = "紧张但清晰地低声说，保持所有字清晰。" if beat["id"] in (6,12) else "节奏自然，语尾收住。"
+              label = f"voice{beat['id']:02d}"
+              speech = run(SPEECH, label, {
+                  "operation": "speech.generate", "text": words, "voice": voice,
+                  "voice_instruction": acting + timing, "language": "zh", "output_format": "mp3",
+                  "pitch": pitch, "sample_rate": 24000, "speed": 1.04, "volume": 1.0,
+              }, "audio")
+              raw = requests.get(speech["url"], timeout=45)
+              raw.raise_for_status()
+              with tempfile.TemporaryDirectory() as d:
+                  source = Path(d, "voice.mp3")
+                  source.write_bytes(raw.content)
+                  cmd = ["ffmpeg", "-v", "error", "-i", str(source)]
+                  length = subprocess.check_output([
+                      "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                      "-of", "default=nw=1:nk=1", str(source)
+                  ], text=True).strip()
+                  ratio = max(1.0, float(length) / (stop-start))
+                  filters = f"atempo={ratio:.5f},adelay={round(1000*start)}:all=1,apad"
+                  snippet = subprocess.check_output(cmd + ["-af",filters,"-t","5","-ac","1","-ar","24000","-f","wav","-"])
+              publish(label, speech | {"speaker":speaker,"start":start,"end":stop})
+              return upload(label+".wav", snippet, "audio", "audio/wav")
+          
+          
+          def video(archive, beat, audio):
+              label = f"clip{beat['id']:02d}"
+              board = upload(label+".jpg", archive.read("boards/"+label+".jpg"), "image", "image/jpeg")
+              dialogue = ""
+              if audio:
+                  speaker, span, words = beat["line"].split("｜")
+                  role = "the eleven-year-old girl in red and dark denim overalls" if speaker=="阿满" else "the forty-something adult man in blue-gray work shirt"
+                  dialogue = f'Dialogue audio reference is an already-timed voice performance. Copy the timbre, Mandarin delivery and time curve from it. At {span} seconds ONLY {role} says exactly “{words}”. Accurately sync the visible lips and jaw to the Mandarin phonemes, and return the lips to their resting position after the final word. No other voices, chatter, narration, bark that resembles speech, or improvised words. '
+              else:
+                  dialogue = "This entire clip contains no dialogue and no voice sounds. A person's lips stay relaxed and still. "
+              prompt = (
+                  "A five-second vertical animation with exactly three separate full-screen shots. The reference is a three-panel storyboard: "
+                  "read LEFT, MIDDLE, RIGHT as three consecutive independent portrait frames. Render each at full screen using clean cinematic hard cuts at the specified times. "
+                  "Never output a triptych, grid, contact sheet, borders or static slideshow. Use actual natural moving 3D character animation with scene depth. Keep faces, clothing, "
+                  "hair, time of day, prop design, eyeline and scale as in the reference. "
+                  + beat["action"] + " " + dialogue +
+                  "A smile is one natural expression without repeated jaw movement. Other characters' mouths stay still while listening. "
+                  "Environment sound only, no music: " + beat["sfx"] + ". No captions, letters or watermarks."
+              )
+              body = {"operation":"video.general", "prompt":prompt, "duration_seconds":5, "aspect_ratio":"9:16",
+                      "quality":"480p", "enhance_prompt":False, "generate_audio":True, "reference":board}
+              if audio:
+                  body["audio"] = audio
+              output = run(H3, label, body, "video")
+              publish(label, output)
+              print("MONSTER_FINISHED", label, flush=True)
+          
+          
+          def main():
+              private = rsa.generate_private_key(public_exponent=65537,key_size=3072)
+              public = private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+              print("MONSTER_INPUT_KEY=" + base64.b64encode(public).decode(), flush=True)
+              catalog = request("GET", "models/" + H3)
+              tts = request("GET", "models/" + SPEECH)
+              if not catalog.get("available") or not tts.get("available"):
+                  raise RuntimeError("The named video or speech model is unavailable")
+              price = catalog["pricing"]
+              base = 5 * float(price["qualities"]["480p"]["credits_per_second"])
+              image_price = get_addon(price,"reference_image")
+              audio_price = get_addon(price,"reference_audio")
+              if base + image_price > 8 or audio_price > 3:
+                  raise RuntimeError("480p credit price changed since quote")
+              archive = wait_for_payload(private)
+              beats = json.loads(archive.read("beats.json"))
+              if [item["id"] for item in beats] != list(range(1,13)) or sum(bool(b["line"]) for b in beats) != 6:
+                  raise RuntimeError("Unexpected shot or dialogue count")
+              quota = request("GET","billing/quota")
+              required = math.ceil((base+image_price)*12+audio_price*6)+6
+              print("MONSTER_QUOTE", required, "balance", quota["balance_credits"], flush=True)
+              if float(quota["balance_credits"]) < required:
+                  raise RuntimeError(f"Balance below estimated {required} credits")
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                  voice_tasks = {b["id"]:pool.submit(voice_reference,b) for b in beats if b["line"]}
+                  voices = {k: task.result() for k,task in voice_tasks.items()}
+              failures = []
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                  jobs = {pool.submit(video,archive,b,voices.get(b["id"])):b["id"] for b in beats}
+                  for task in concurrent.futures.as_completed(jobs):
+                      try:
+                          task.result()
+                      except Exception as e:
+                          failures.append(jobs[task])
+                          print("MONSTER_ERROR",jobs[task],str(e),flush=True)
+              if failures:
+                  raise RuntimeError("Incomplete video clips: "+str(failures))
+          
+          
+          if __name__ == "__main__":
+              main()
+          PYTHON
