@@ -1,0 +1,39 @@
+name: Prepare confidential animation input
+on:
+  push:
+    branches: [codex/monster-pilot-dec03]
+    paths: ['.github/workflows/monster-pilot-input-dec03.yml']
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: python -m pip -q install cryptography requests
+      - name: Prepare a scoped receiver
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python - <<'PYTHON'
+          import base64, os
+          import requests
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+          auth = os.environ["PROTOFACE_API_KEY"].encode()
+          context = b"monster-pilot-dec03-v1"
+          key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+          pub = key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
+          private = key.private_bytes(serialization.Encoding.DER,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
+          salt, nonce = os.urandom(32), os.urandom(12)
+          wrapping = HKDF(algorithm=hashes.SHA256(),length=32,salt=salt,info=context+b"/receiver").derive(auth)
+          envelope = salt+nonce+AESGCM(wrapping).encrypt(nonce,private,context)
+          print("TRANSFER_RECEIVER_PUBLIC="+base64.b64encode(pub).decode())
+          print("TRANSFER_RECEIVER_ENVELOPE="+base64.b64encode(envelope).decode())
+          headers={"Authorization":"Bearer "+auth.decode()}
+          model=requests.get("https://api.protoface.com/v1/models/minimax/minimax-h3",headers=headers,timeout=30)
+          model.raise_for_status()
+          pricing=model.json()["pricing"]
+          print("TRANSFER_PRICING", pricing["qualities"]["480p"].get("credits_per_second"), [(a["id"], a.get("by_quality",{}).get("480p",{}).get("credits_each")) for a in pricing["add_ons"]])
+          PYTHON
