@@ -65,6 +65,9 @@ jobs:
                   detail = error.get("code", "unknown") if isinstance(error, dict) else "unknown"
               except ValueError:
                   detail = "unknown"
+              if response.status_code == 422 and isinstance(error,dict):
+                  message=str(error.get("message",""))[:180]
+                  print("MONSTER_VALIDATION",message,flush=True)
               raise RuntimeError(f"Protoface {path.split('/')[0]}: HTTP {response.status_code}, {detail}")
           
           
@@ -136,8 +139,8 @@ jobs:
           
           
           VOICE = {
-              "阿满": ("bonnie_zh", 1.7, "清澈、年轻的女孩音色，自然地向父亲说话，清楚咬字，像现场对白。"),
-              "周阿三": ("felix_zh", -0.7, "四十出头的父亲，温和偏低的自然说话音色，清楚有气息，像电影现场对话。"),
+              "阿满": ("bonnie_zh", 2, "清澈、年轻的女孩音色，自然地向父亲说话，清楚咬字，像现场对白。"),
+              "周阿三": ("felix_zh", -1, "四十出头的父亲，温和偏低的自然说话音色，清楚有气息，像电影现场对话。"),
           }
           
           
@@ -147,11 +150,18 @@ jobs:
               voice, pitch, acting = VOICE[speaker]
               timing = "紧张但清晰地低声说，保持所有字清晰。" if beat["id"] in (6,12) else "节奏自然，语尾收住。"
               label = f"voice{beat['id']:02d}"
-              speech = run(SPEECH, label, {
+              args = {
                   "operation": "speech.generate", "text": words, "voice": voice,
                   "voice_instruction": acting + timing, "language": "zh", "output_format": "mp3",
-                  "pitch": pitch, "sample_rate": 24000, "speed": 1.04, "volume": 1.0,
-              }, "audio")
+                  "pitch": pitch, "sample_rate": 24000, "speed": 1, "volume": 1,
+              }
+              try:
+                  speech=run(SPEECH,label,args,"audio")
+              except RuntimeError as e:
+                  if "HTTP 422" not in str(e):
+                      raise
+                  args={k:args[k] for k in ("text","voice","output_format")}
+                  speech=run(SPEECH,label+"-minimal",args,"audio")
               raw = requests.get(speech["url"], timeout=45)
               raw.raise_for_status()
               with tempfile.TemporaryDirectory() as d:
