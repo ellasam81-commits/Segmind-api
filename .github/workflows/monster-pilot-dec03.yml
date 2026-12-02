@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 43
     steps:
-      - run: python -m pip -q install requests cryptography
+      - run: python -m pip -q install requests cryptography edge-tts
       - name: Render 480p video and seal delivery receipts
         env:
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
@@ -38,7 +38,7 @@ jobs:
           
           BASE = "https://api.protoface.com/v1"
           H3 = "minimax/minimax-h3"
-          SPEECH = "bytedance/seed-speech-tts-2.0"
+          SPEECH = "elevenlabs/eleven-v3"
           REPO = "ellasam81-commits/Segmind-api"
           BRANCH = "codex/monster-pilot-dec03"
           PUBLIC_ROOT = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/monster-pilot-transfer"
@@ -139,34 +139,29 @@ jobs:
           
           
           VOICE = {
-              "阿满": ("bonnie_zh", 2, "清澈、年轻的女孩音色，自然地向父亲说话，清楚咬字，像现场对白。"),
-              "周阿三": ("felix_zh", -1, "四十出头的父亲，温和偏低的自然说话音色，清楚有气息，像电影现场对话。"),
+              "阿满": ("zh-CN-XiaoxiaoNeural", "EXAVITQu4vr4xnSDxMaL", "清澈、年轻的女孩音色，自然地向父亲说话，清楚咬字，像现场对白。"),
+              "周阿三": ("zh-CN-YunxiNeural", "pNInz6obpgDQGcFmaJgB", "四十出头的父亲，温和偏低的自然说话音色，清楚有气息，像电影现场对话。"),
           }
           
           
           def voice_reference(beat):
               speaker, span, words = beat["line"].split("｜")
               start, stop = map(float, span.split("–"))
-              voice, pitch, acting = VOICE[speaker]
-              timing = "紧张但清晰地低声说，保持所有字清晰。" if beat["id"] in (6,12) else "节奏自然，语尾收住。"
+              voice, secondary_voice, acting = VOICE[speaker]
               label = f"voice{beat['id']:02d}"
-              args = {
-                  "operation": "speech.generate", "text": words, "voice": voice,
-                  "voice_instruction": acting + timing, "language": "zh", "output_format": "mp3",
-                  "pitch": pitch, "sample_rate": 24000, "speed": 1, "volume": 1,
-              }
-              try:
-                  speech=run(SPEECH,label,args,"audio")
-              except RuntimeError as e:
-                  if "HTTP 422" not in str(e):
-                      raise
-                  args={k:args[k] for k in ("text","voice","output_format")}
-                  speech=run(SPEECH,label+"-minimal",args,"audio")
-              raw = requests.get(speech["url"], timeout=45)
-              raw.raise_for_status()
               with tempfile.TemporaryDirectory() as d:
                   source = Path(d, "voice.mp3")
-                  source.write_bytes(raw.content)
+                  try:
+                      subprocess.run(["python", "-m", "edge_tts", "--voice", voice, "--rate=+4%", "--text", words, "--write-media", str(source)], capture_output=True, check=True, timeout=24)
+                      if source.stat().st_size < 100:
+                          raise RuntimeError("Empty voice file")
+                      print("MONSTER_VOICE_READY",label,"edge",flush=True)
+                  except (OSError, RuntimeError, subprocess.SubprocessError):
+                      speech = run(SPEECH, label+"-eleven", {"operation":"speech.generate","text":words,"voice_id":secondary_voice,"stability":0.5}, "audio")
+                      raw = requests.get(speech["url"], timeout=45)
+                      raw.raise_for_status()
+                      source.write_bytes(raw.content)
+                      publish(label, speech | {"speaker":speaker,"start":start,"end":stop})
                   cmd = ["ffmpeg", "-v", "error", "-i", str(source)]
                   length = subprocess.check_output([
                       "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -175,7 +170,6 @@ jobs:
                   ratio = max(1.0, float(length) / (stop-start))
                   filters = f"atempo={ratio:.5f},adelay={round(1000*start)}:all=1,apad"
                   snippet = subprocess.check_output(cmd + ["-af",filters,"-t","5","-ac","1","-ar","24000","-f","wav","-"])
-              publish(label, speech | {"speaker":speaker,"start":start,"end":stop})
               return upload(label+".wav", snippet, "audio", "audio/wav")
           
           
@@ -183,10 +177,11 @@ jobs:
               label = f"clip{beat['id']:02d}"
               board = upload(label+".jpg", archive.read("boards/"+label+".jpg"), "image", "image/jpeg")
               dialogue = ""
-              if audio:
+              if beat["line"]:
                   speaker, span, words = beat["line"].split("｜")
                   role = "the eleven-year-old girl in red and dark denim overalls" if speaker=="阿满" else "the forty-something adult man in blue-gray work shirt"
-                  dialogue = f'Dialogue audio reference is an already-timed voice performance. Copy the timbre, Mandarin delivery and time curve from it. At {span} seconds ONLY {role} says exactly “{words}”. Accurately sync the visible lips and jaw to the Mandarin phonemes, and return the lips to their resting position after the final word. No other voices, chatter, narration, bark that resembles speech, or improvised words. '
+                  voice_text = "Use the supplied audio as the exact timed Mandarin vocal reference." if audio else ("Distinct young female medium-high Mandarin voice." if speaker=="阿满" else "Distinct calm fatherly medium-low Mandarin voice.")
+                  dialogue = f'{voice_text} At {span} seconds ONLY {role} says exactly “{words}”. Accurately sync the visible lips and jaw to the Mandarin phonemes, and return the lips to their resting position after the final word. No other voices, chatter, narration, bark that resembles speech, or improvised words. '
               else:
                   dialogue = "This entire clip contains no dialogue and no voice sounds. A person's lips stay relaxed and still. "
               prompt = (
@@ -216,7 +211,7 @@ jobs:
               private = serialization.load_der_private_key(AESGCM(wrapping).decrypt(nonce,envelope[44:],CONTEXT),password=None)
               catalog = request("GET", "models/" + H3)
               tts = request("GET", "models/" + SPEECH)
-              if not catalog.get("available") or not tts.get("available"):
+              if not catalog.get("available"):
                   raise RuntimeError("The named video or speech model is unavailable")
               price = catalog["pricing"]
               base = 5 * float(price["qualities"]["480p"]["credits_per_second"])
@@ -233,12 +228,17 @@ jobs:
               print("MONSTER_QUOTE", required, flush=True)
               if float(quota["balance_credits"]) < required:
                   raise RuntimeError(f"Balance below estimated {required} credits")
-              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-                  voice_tasks = {b["id"]:pool.submit(voice_reference,b) for b in beats if b["line"]}
-                  voices = {k: task.result() for k,task in voice_tasks.items()}
+              def render(beat):
+                  audio = None
+                  if beat["line"]:
+                      try:
+                          audio = voice_reference(beat)
+                      except Exception as exc:
+                          print("MONSTER_VOICE_FALLBACK",beat["id"],type(exc).__name__,flush=True)
+                  video(archive,beat,audio)
               failures = []
               with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-                  jobs = {pool.submit(video,archive,b,voices.get(b["id"])):b["id"] for b in beats}
+                  jobs = {pool.submit(render,b):b["id"] for b in beats}
                   for task in concurrent.futures.as_completed(jobs):
                       try:
                           task.result()
