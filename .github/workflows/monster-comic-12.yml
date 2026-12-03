@@ -39,7 +39,7 @@ jobs:
           private=serialization.load_der_private_key(AESGCM(key).decrypt(envelope[32:44],envelope[44:],context),None)
           packed=base64.b64decode(Path('monster-pilot-transfer/comic-12-input-v2.enc').read_bytes())
           k=private.key_size//8
-          clear=AESGCM(private.decrypt(packed[:k],oaep)).decrypt(packed[k:k+12],packed[k+12:],b'comic12')
+          clear=AESGCM(private.decrypt(base64.b64decode("R8m53nM2nkrtJfDXupFhaJTcAX0qnw5jZ1vZFMvKRhw1GiLvgjhl8jWDfz6M/X2/iiovhlgpJKmdkKH2f+E0K2jk0Mh16ZolXTHcwX5BmkYHaALCRsAmUWS82zqZVM5hEIOjNmDdta5FSFhlUUr+F11oOAZLU2vvxkj3PDe9PUAAB0rG/RR2hAcXTaxpB2CgZefUElQREhnXbyVl1NVwh1uEWpqhB4dmzqNOfNKYljTHpb+vnkDwM9a1p/pasGImJG//Agt12z2GNeALFoGKaMy4G3yTibIqruQDFM0SMXcZH/TefoSnt28usa2ebWDI4FBPeda1KerX9SGYlmZT2j56bZj4jrCPk2c54zEuahETVZ4ZxFDhUIiwtlYUvj5porVvtLnJ/a2Ne6PHr7QSmNaY4oSV3A0a+LE8WtTs5gE3C/7ngcoiPa3gCVQndw0VyphJt2yGBElHMd6I9AJY50s6NSMicRCfsd0/7Z0gDe3gJfL9Ei071k8NPOgv3pR+"),oaep)).decrypt(packed[k:k+12],packed[k+12:],b'comic12')
           data=json.loads(clear)
           board=Image.open(io.BytesIO(base64.b64decode(data['art'])))
           output_key=base64.b64decode(data['output_key'])
