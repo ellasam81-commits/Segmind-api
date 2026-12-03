@@ -1,0 +1,40 @@
+name: Precious Flower H3 480p
+on:
+  push:
+    branches: ['trial/precious-flower-h3-480']
+    paths: ['protoface/flower/start']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare private reference transfer
+        env:
+          PF_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          test -n "$PF_KEY" || { echo 'Missing PROTOFACE_API_KEY'; exit 1; }
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/input.pem" 2>/dev/null
+          openssl pkey -in "$RUNNER_TEMP/input.pem" -pubout -out public.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: input-public-key
+          path: public.pem
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r protoface/ep01/requirements.txt cryptography
+      - name: Generate twelve clips
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: python protoface/flower/render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: precious-flower-480p
+          path: flower-output/
+          if-no-files-found: ignore
