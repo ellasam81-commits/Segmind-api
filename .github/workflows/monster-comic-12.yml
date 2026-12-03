@@ -42,6 +42,7 @@ jobs:
           clear=AESGCM(private.decrypt(base64.b64decode("R8m53nM2nkrtJfDXupFhaJTcAX0qnw5jZ1vZFMvKRhw1GiLvgjhl8jWDfz6M/X2/iiovhlgpJKmdkKH2f+E0K2jk0Mh16ZolXTHcwX5BmkYHaALCRsAmUWS82zqZVM5hEIOjNmDdta5FSFhlUUr+F11oOAZLU2vvxkj3PDe9PUAAB0rG/RR2hAcXTaxpB2CgZefUElQREhnXbyVl1NVwh1uEWpqhB4dmzqNOfNKYljTHpb+vnkDwM9a1p/pasGImJG//Agt12z2GNeALFoGKaMy4G3yTibIqruQDFM0SMXcZH/TefoSnt28usa2ebWDI4FBPeda1KerX9SGYlmZT2j56bZj4jrCPk2c54zEuahETVZ4ZxFDhUIiwtlYUvj5porVvtLnJ/a2Ne6PHr7QSmNaY4oSV3A0a+LE8WtTs5gE3C/7ngcoiPa3gCVQndw0VyphJt2yGBElHMd6I9AJY50s6NSMicRCfsd0/7Z0gDe3gJfL9Ei071k8NPOgv3pR+"),oaep)).decrypt(packed[k:k+12],packed[k+12:],b'comic12')
           data=json.loads(clear)
           board=Image.open(io.BytesIO(base64.b64decode(data['art'])))
+          board.load()
           output_key=base64.b64decode(data['output_key'])
           def api(method,path,**kw):
               res=requests.request(method,"https://api.protoface.com/v1/"+path,headers={"Authorization":"Bearer "+secret,**kw.pop('headers',{})},timeout=90,**kw)
@@ -49,7 +50,19 @@ jobs:
                   raise RuntimeError(str(res.status_code)+' '+str(res.text[:400]))
               return res.json()
           def run(model,label,payload,mod):
-              res=api('POST','run/'+model,json=payload,headers={'Idempotency-Key':'hdb-comic06-v3-'+label})
+              res=None
+              if label=='video1':
+                  index=api('GET','runs?limit=40')
+                  rows=index if isinstance(index,list) else next((val for val in index.values() if isinstance(val,list)),[])
+                  for row in rows:
+                      if not isinstance(row,dict) or not row.get('id'): continue
+                      if row.get('created_at','') and str(row.get('created_at'))<'2026-12-03T11:35': continue
+                      item=api('GET','runs/'+row['id'])
+                      if payload['prompt'] in json.dumps(item,ensure_ascii=False) or ('2026-12-03T11:36' in json.dumps(row) and 'minimax-h3' in json.dumps(row)):
+                          res=item
+                          break
+              if res is None:
+                  res=api('POST','run/'+model,json=payload,headers={'Idempotency-Key':'hdb-comic06-v3-'+label})
               rid=res['id']
               print(label,'submitted',flush=True)
               for _ in range(300):
