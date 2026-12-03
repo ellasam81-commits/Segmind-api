@@ -87,29 +87,24 @@ jobs:
               ff(['-i',str(f),'-af','silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.06,areverse','-ar','24000','-ac','1',str(raw)])
               length=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(raw)]))
               ff(['-i',str(raw),'-af',f'atempo={max(0.90,length/1.75):.4f},adelay=120,apad','-t','2','-ar','24000','-ac','1',f's{i}.wav'])
-          def clip(pair):
-              first=pair*2
-              tile=Image.new('RGB',(960,480))
-              for j in range(2):
-                  n=first+j
-                  x,y=n%3*512,n//3*512
-                  tile.paste(board.crop((x+3,y+3,x+509,y+509)).resize((480,480)),(480*j,0))
-              buf=io.BytesIO();tile.save(buf,format='JPEG',quality=88)
-              ref=upload(f'scene{pair}.jpg',buf.getvalue(),'image','image/jpeg')
-              ff(['-i',f's{first}.wav','-i',f's{first+1}.wav','-filter_complex','[0:a][1:a]concat=n=2:v=0:a=1,atempo=0.8,apad','-t','5',f'guide{pair}.wav'])
-              guide=upload(f'guide{pair}.wav',Path(f'guide{pair}.wav').read_bytes(),'audio','audio/wav')
-              prompt='Two full-screen consecutive shots in a 5-second hand-drawn 2D color comic animation. Use the supplied left and right storyboard panels as individual full-screen shot guides. Hard cut at exactly 2.5 seconds from left shot to right shot. No grid, no lettering. Preserve illustrated faces and character proportions, ink strokes, warm evening lighting, Singapore HDB apartment. Animate genuine natural body motion. Synchronize the speaking mouth with the supplied Singapore Mandarin audio track, matching the indicated speaker; other mouths rest. '+data['actions'][pair]
-              movie=run('minimax/minimax-h3',f'video{pair}',{'operation':'video.general','prompt':prompt,'duration_seconds':5,'aspect_ratio':'9:16','quality':'480p','enhance_prompt':False,'generate_audio':True,'reference':ref,'audio':guide},'video')
-              Path(f'r{pair}.mp4').write_bytes(movie)
-              ff(['-i',f'r{pair}.mp4','-i',f's{first}.wav','-i',f's{first+1}.wav','-filter_complex','[0:v]setpts=0.8*PTS,fps=25,scale=480:854:force_original_aspect_ratio=increase,crop=480:854,setsar=1,tpad=stop_mode=clone:stop_duration=0.2[v];[1:a][2:a]concat=n=2:v=0:a=1[a]','-map','[v]','-map','[a]','-t','4','-c:v','libx264','-threads','2','-crf','18','-pix_fmt','yuv420p','-c:a','aac',f'clip{pair}.mp4'])
-              print('scene ready',pair,flush=True)
+          def single(n):
+              x,y=n%3*512,n//3*512
+              tile=board.crop((x+3,y+3,x+509,y+509))
+              buf=io.BytesIO()
+              tile.save(buf,format='JPEG',quality=92)
+              ref=upload(f'single{n}.jpg',buf.getvalue(),'image','image/jpeg')
+              ff(['-i',f's{n}.wav','-af','apad','-t','5',f'one{n}.wav'])
+              guide=upload(f'one{n}.wav',Path(f'one{n}.wav').read_bytes(),'audio','audio/wav')
+              actions=['A girl at supper looks up from her chopsticks towards her father and asks a short question. Lips move only briefly.','Father sets his rice bowl down gently and answers, looking away with a small smile.','A scruffy small tan wirehaired terrier with charcoal back, long pointed ears and lean body, lying beneath a dining chair. Skeptical SIDE EYE, chin stays near floor, slight mouth movement. Match scratchy black contours and hatched ink fur.','A short shaggy white and chocolate Shih Tzu at the girl’s shoes, floppy ears and rough ink-drawn tufts. Quick eager forward lean and softly wagging tail, speaking.']
+              prompt='Silent graphic elements only. This is a movie, a single full-screen 2D hand-inked animated shot. The reference is an unlettered painted keyframe. Continue its exact drawing style with broken ink outlines, visible print grain, matte flat ochre colors and stepped cel animation. The upper area remains unadorned apartment scenery. Absolutely no speech balloons, letters, comics panels, titles, 3D meshes, 3D shading or plastic highlights. Begin action immediately within the first 1.8 seconds, then hold. Never change camera angle. Speech matches the timed guide. '+actions[n]
+              opt={'operation':'video.general','prompt':prompt,'duration_seconds':5,'aspect_ratio':'9:16','quality':'480p','enhance_prompt':False,'generate_audio':True,'reference':ref,'audio':guide}
+              Path(f'one{n}.mp4').write_bytes(run('minimax/minimax-h3',f'isolated{n}',opt,'video'))
+              ff(['-i',f'one{n}.mp4','-t','2','-vf','fps=25,scale=480:854:force_original_aspect_ratio=increase,crop=480:854,setsar=1','-an','-c:v','libx264','-threads','2','-crf','18','-pix_fmt','yuv420p',f'trim{n}.mp4'])
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-              list(pool.map(voice,[0,1,2,3,5]))
-          ff(['-f','lavfi','-i','aevalsrc=0.14*sin(2*PI*110*t)*(between(t\\,0.15\\,0.45)+between(t\\,0.54\\,0.78)):s=24000:d=2','-ac','1','s4.wav'])
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-              list(pool.map(clip,range(3)))
-          Path('clips.txt').write_text(''.join(f"file clip{i}.mp4\n" for i in range(3)))
-          ff(['-f','concat','-safe','0','-i','clips.txt','-t','12','-c','copy','-movflags','+faststart','out.mp4'])
+              list(pool.map(voice,range(4)))
+              list(pool.map(single,range(4)))
+          Path('clips.txt').write_text(''.join(f"file trim{i}.mp4\n" for i in range(4)))
+          ff(['-f','concat','-safe','0','-i','clips.txt','-c','copy','-movflags','+faststart','out.mp4'])
           # Seal each small part for private retrieval.
           raw=Path('out.mp4').read_bytes()
           nonce=os.urandom(12)
