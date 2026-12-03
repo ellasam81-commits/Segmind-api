@@ -1,0 +1,111 @@
+name: Render twelve-second comic study
+on:
+  push:
+    branches: [codex/monster-pilot-dec03]
+    paths: ['.github/workflows/monster-comic-12.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          python -m pip install -q cryptography requests pillow
+      - name: Animate dialogue and assemble
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python -u - <<'PYTHON'
+          import base64, io, json, os, time, subprocess, concurrent.futures
+          from pathlib import Path
+          import requests
+          from PIL import Image
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+          root=Path.cwd()
+          context=b'monster-pilot-dec03-v1'
+          oaep=padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          secret=os.environ["PROTOFACE_API_KEY"]
+          envelope=base64.b64decode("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")
+          key=HKDF(algorithm=hashes.SHA256(),length=32,salt=envelope[:32],info=context+b"/receiver").derive(secret.encode())
+          private=serialization.load_der_private_key(AESGCM(key).decrypt(envelope[32:44],envelope[44:],context),None)
+          packed=base64.b64decode(Path('monster-pilot-transfer/comic-12-input.enc').read_bytes())
+          k=private.key_size//8
+          clear=AESGCM(private.decrypt(packed[:k],oaep)).decrypt(packed[k:k+12],packed[k+12:],b'comic12')
+          data=json.loads(clear)
+          board=Image.open(io.BytesIO(base64.b64decode(data['art'])))
+          output_key=base64.b64decode(data['output_key'])
+          def api(method,path,**kw):
+              res=requests.request(method,"https://api.protoface.com/v1/"+path,headers={"Authorization":"Bearer "+secret,**kw.pop('headers',{})},timeout=90,**kw)
+              if not res.ok:
+                  raise RuntimeError(str(res.status_code)+' '+str(res.text[:400]))
+              return res.json()
+          def run(model,label,payload,mod):
+              res=api('POST','run/'+model,json=payload,headers={'Idempotency-Key':'hdb-comic06-v3-'+label})
+              rid=res['id']
+              print(label,'submitted',flush=True)
+              for _ in range(300):
+                  time.sleep(4)
+                  st=api('GET','runs/'+rid+'/status')['status']
+                  if st=='completed':
+                      r=api('GET','runs/'+rid)
+                      url=(r.get(mod) or {}).get('url') or next(i['file']['url'] for i in r['outputs'] if i['modality']==mod)
+                      req=requests.get(url,timeout=120);req.raise_for_status()
+                      return req.content
+                  if st in ('failed','canceled'):
+                      raise RuntimeError(label+' '+st+' '+str(api('GET','runs/'+rid).get('error',{}))[:400])
+              raise RuntimeError('Timed out '+label)
+          def upload(name,raw,mod,mime):
+              return api('POST','assets',files={'file':(name,raw,mime)},data={'modality':mod})['id']
+          def ff(args):
+              subprocess.run(['ffmpeg','-loglevel','error','-y',*args],check=True)
+          def voice(i):
+              song=run('elevenlabs/eleven-v3','line'+str(i),{'operation':'speech.generate','voice_id':data['lines'][i][0],'text':data['lines'][i][1],'stability':0.5},'audio')
+              f=Path('line%d.mp3'%i);f.write_bytes(song)
+              raw=Path('line%d-trim.wav'%i)
+              ff(['-i',str(f),'-af','silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.06,areverse','-ar','24000','-ac','1',str(raw)])
+              length=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(raw)]))
+              ff(['-i',str(raw),'-af',f'atempo={max(0.90,length/1.75):.4f},adelay=120,apad','-t','2','-ar','24000','-ac','1',f's{i}.wav'])
+          def clip(pair):
+              first=pair*2
+              tile=Image.new('RGB',(960,480))
+              for j in range(2):
+                  n=first+j
+                  x,y=n%3*512,n//3*512
+                  tile.paste(board.crop((x+3,y+3,x+509,y+509)).resize((480,480)),(480*j,0))
+              buf=io.BytesIO();tile.save(buf,format='JPEG',quality=88)
+              ref=upload(f'scene{pair}.jpg',buf.getvalue(),'image','image/jpeg')
+              ff(['-i',f's{first}.wav','-i',f's{first+1}.wav','-filter_complex','[0:a][1:a]concat=n=2:v=0:a=1,atempo=0.8,apad','-t','5',f'guide{pair}.wav'])
+              guide=upload(f'guide{pair}.wav',Path(f'guide{pair}.wav').read_bytes(),'audio','audio/wav')
+              prompt='Two full-screen consecutive shots in a 5-second hand-drawn 2D color comic animation. Use the supplied left and right storyboard panels as individual full-screen shot guides. Hard cut at exactly 2.5 seconds from left shot to right shot. No grid, no lettering. Preserve illustrated faces and character proportions, ink strokes, warm evening lighting, Singapore HDB apartment. Animate genuine natural body motion. Synchronize the speaking mouth with the supplied Singapore Mandarin audio track, matching the indicated speaker; other mouths rest. '+data['actions'][pair]
+              movie=run('minimax/minimax-h3',f'video{pair}',{'operation':'video.general','prompt':prompt,'duration_seconds':5,'aspect_ratio':'9:16','quality':'480p','enhance_prompt':False,'generate_audio':True,'reference':ref,'audio':guide},'video')
+              Path(f'r{pair}.mp4').write_bytes(movie)
+              ff(['-i',f'r{pair}.mp4','-i',f's{first}.wav','-i',f's{first+1}.wav','-filter_complex','[0:v]setpts=0.8*PTS,fps=25,scale=480:854:force_original_aspect_ratio=increase,crop=480:854,setsar=1,tpad=stop_mode=clone:stop_duration=0.2[v];[1:a][2:a]concat=n=2:v=0:a=1[a]','-map','[v]','-map','[a]','-t','4','-c:v','libx264','-threads','2','-crf','18','-pix_fmt','yuv420p','-c:a','aac',f'clip{pair}.mp4'])
+              print('scene ready',pair,flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(voice,[0,1,2,3,5]))
+          ff(['-f','lavfi','-i','aevalsrc=0.14*sin(2*PI*110*t)*(between(t\\,0.15\\,0.45)+between(t\\,0.54\\,0.78)):s=24000:d=2','-ac','1','s4.wav'])
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(clip,range(3)))
+          Path('clips.txt').write_text(''.join(f"file clip{i}.mp4\n" for i in range(3)))
+          ff(['-f','concat','-safe','0','-i','clips.txt','-t','12','-c','copy','-movflags','+faststart','out.mp4'])
+          # Seal each small part for private retrieval.
+          raw=Path('out.mp4').read_bytes()
+          nonce=os.urandom(12)
+          sealed=nonce+AESGCM(output_key).encrypt(nonce,raw,b'comic12')
+          Path('sealed.bin').write_bytes(sealed)
+          print('SEALED_BYTES',len(sealed),flush=True)
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comic-study-sealed
+          path: sealed.bin
+          retention-days: 1
