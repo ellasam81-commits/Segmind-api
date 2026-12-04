@@ -1,0 +1,27 @@
+name: Prepare dialogue check
+on:
+  push:
+    branches: ['render/h3-sample-1204']
+    paths: ['.github/workflows/dialogue-check.yml']
+permissions:
+  contents: read
+jobs:
+  tools:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - name: Build portable speech checker
+        run: |
+          git clone --quiet --depth 1 --branch v1.8.2 https://github.com/ggml-org/whisper.cpp.git
+          cmake -S whisper.cpp -B build -DGGML_NATIVE=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target whisper-cli --parallel 4
+          mkdir -p bundle
+          cp build/bin/whisper-cli bundle/
+          curl --fail --silent --show-error --location --retry 2 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -o bundle/model.bin
+          test "$(wc -c < bundle/model.bin)" -gt 140000000
+          tar -czf dialogue-check.tgz -C bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dialogue-check-tools
+          path: dialogue-check.tgz
+          retention-days: 1
