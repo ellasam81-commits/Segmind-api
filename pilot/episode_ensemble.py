@@ -99,7 +99,7 @@ for b in bodies:
 def render(item):
     i,b=item
     digest=hashlib.sha256(json.dumps(b,sort_keys=True).encode()).hexdigest()
-    new=api("POST","/v1/run/"+MODEL,headers={"Idempotency-Key":"hawker-motion-1204-"+digest[:40]},json=b)
+    new=api("POST","/v1/run/"+MODEL,headers={"Idempotency-Key":"native-dialogue-adr-v1-"+digest[:40]},json=b)
     run=new["id"]
     print("Accepted segment",i,flush=True)
     until=time.monotonic()+2700
