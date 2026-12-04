@@ -1,4 +1,4 @@
-"""Render one privately supplied 12-part, five-second 480p H3 sample."""
+"""Render privately supplied continuity pickups at 480p."""
 import base64
 import concurrent.futures
 import hashlib
