@@ -77,7 +77,7 @@ for addon in pricing.get("add_ons", []):
         spec = addon["by_quality"]["480p"]
         price += max(0, 1 - spec.get("included",0)) * spec["credits_each"]
 quota = api("GET","/v1/billing/quota")
-if quota.get("balance_credits",0)<10*price: raise SystemExit("Insufficient provider balance for ten five-second clips")
+if quota.get("balance_credits",0)<2*price: raise SystemExit("Insufficient provider balance for ten five-second clips")
 key = rsa.generate_private_key(public_exponent=65537,key_size=3072)
 priv = key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
 put("ready.json", json.dumps({"key":key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode(),"schema":schema,"price_per_segment":price}))
@@ -92,14 +92,14 @@ if not 1<=count<=100: raise ValueError("Invalid package size")
 raw=b"".join(read_packet(f"in-{i:02}.txt") for i in range(count))
 packet=json.loads(unseal(json.loads(raw),priv,"sample-input-"+RID))
 bodies=packet["bodies"]
-if len(bodies)!=10: raise ValueError("Exactly ten segments required")
+if len(bodies)!=2: raise ValueError("Exactly two segments required")
 for b in bodies:
     if b["duration_seconds"]!=5 or b["quality"]!="480p" or not b.get("first_frame"): raise ValueError("Unexpected format")
     Draft202012Validator(schema).validate(b)
 def render(item):
     i,b=item
     digest=hashlib.sha256(json.dumps(b,sort_keys=True).encode()).hexdigest()
-    new=api("POST","/v1/run/"+MODEL,headers={"Idempotency-Key":"episode-revision-silent-track-1204-"+digest[:40]},json=b)
+    new=api("POST","/v1/run/"+MODEL,headers={"Idempotency-Key":"hawker-motion-1204-"+digest[:40]},json=b)
     run=new["id"]
     print("Accepted segment",i,flush=True)
     until=time.monotonic()+2700
