@@ -17,7 +17,12 @@ from jsonschema import Draft202012Validator
 sys.path.insert(0, "protoface/ep01-c01")
 from private_transport import seal, unseal
 sys.path.insert(0, "protoface/ep01")
-from produce import fetch_video
+def fetch_video(url, target):
+    if not url.startswith("https://"): raise ValueError("Invalid video URL")
+    with httpx.stream("GET",url,timeout=150,follow_redirects=True) as response:
+        response.raise_for_status()
+        with target.open("wb") as out:
+            for chunk in response.iter_bytes(): out.write(chunk)
 
 BRANCH = os.environ["GITHUB_REF_NAME"]
 RID = os.environ["GITHUB_RUN_ID"]
@@ -78,11 +83,14 @@ priv = key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.
 put("ready.json", json.dumps({"key":key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode(),"schema":schema,"price_per_segment":price}))
 deadline=time.monotonic()+1800
 while time.monotonic()<deadline:
-    data=read_packet("input.json")
+    data=read_packet("manifest.json")
     if data is not None: break
     time.sleep(6)
 else: raise TimeoutError("Storyboard transfer did not arrive")
-packet=json.loads(unseal(json.loads(data),priv,"sample-input-"+RID))
+count=json.loads(data)["count"]
+if not 1<=count<=100: raise ValueError("Invalid package size")
+raw=b"".join(read_packet(f"in-{i:02}.txt") for i in range(count))
+packet=json.loads(unseal(json.loads(raw),priv,"sample-input-"+RID))
 bodies=packet["bodies"]
 if len(bodies)!=12: raise ValueError("Exactly twelve segments required")
 for b in bodies:
@@ -107,10 +115,9 @@ def render(item):
     fetch_video(url,target)
     enc=seal(target.read_bytes(),RETURN,"sample-output-"+RID+"-"+str(i))
     raw=json.dumps(enc,separators=(",",":")).encode()
-    # Small text chunks support authorized retrieval through the contents API.
-    chunks=[raw[pos:pos+55000] for pos in range(0,len(raw),55000)]
-    for j,c in enumerate(chunks): put(f"out-{i:02}-{j:03}.txt",c)
-    put(f"done-{i:02}.json",json.dumps({"pieces":len(chunks),"sha256":hashlib.sha256(target.read_bytes()).hexdigest()}))
+    dest=Path("sealed")
+    dest.mkdir(exist_ok=True)
+    (dest/f"part-{i:02}.json").write_bytes(raw)
     print("Finished segment",i,flush=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
     list(ex.map(render,enumerate(bodies,1)))
