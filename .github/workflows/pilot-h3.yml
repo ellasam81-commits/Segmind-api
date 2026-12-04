@@ -19,3 +19,11 @@ jobs:
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python pilot/render.py
+      - name: Return encrypted clips
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-sealed-segments
+          path: sealed/*.json
+          if-no-files-found: ignore
+          retention-days: 2
