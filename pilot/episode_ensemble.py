@@ -29,15 +29,15 @@ RID = os.environ["GITHUB_RUN_ID"]
 ROOT = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/contents/pilot/transfer/" + RID + "/"
 MODEL = "minimax/minimax-h3"
 RETURN = b"""-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwc4ozlOSGBGFcU+zQs1A
-CKMsgOrQVACra58ioNF3UscXdrcVb4ZaHtiyKCD6rQvsxKt7wKpVB4rzz4U+HK9g
-i38V2nC3DDG+a7a2lDmBVQhGo1n1I9sxCn7APCuY04HKKga+CTogJMuSRMZH8wQs
-RD6FUjyOmxJgsC5NfumGFLs0c3dYe3gNVD/7Tb3dhZju/Vz8I71BoUxXzVkDj/Kj
-V5y2ZYm5NwHQ2ODU9DSW3BPWUDWEpUQckOLLfQCxY0c3VOR2dPvAqpmg+VfEmjHE
-Ys9TkgHUDlLnDgMeMhbqTnMhqdallMZ17NBJ4IqdX448kDI92vn81eKydv7x6P9g
-7SKrPZpBMUOFo0WqF69y3AQLmafX9wrkmYTrXgKLwblONP8S/1IzV6CJyC2E9okP
-nU8sF5gdz4pDYhKgv0JGtQg0saoM2/0FS68xJxLvpyf7jtlVJckk4EIQXWNv8MvU
-XnyRlM0Qk2ZPZVhvHHIJtgzXHJxnBfofcBdYTueVVLfxAgMBAAE=
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAoS833Bxs5aJ4LM8KZrgG
+QQIYeRD0VdpArHBd3XPzdQCZJ7WCLnihqscbbvqvJFDwp+liqkIuVkblOSMcPG2q
+1VwZPBL2FuLkdUO65yVV+L56KoWjnHitP4EdVeV4gc/i8mjvo2RouH+Z82NpYlwr
+b3JRHIcBV0QkZSCY894z1J5jxwKLyjXu1D/8twie1OmWJKTkuMHiRBZ8B0o24e/q
+0Bbppl7T9+4zzENo32F01TgrZunnsJu460xkEYpAaoNOauUaj9EUxNJ06VZ0wQ8N
+Y4ggsdLo1wYNk2bvODqYKYMHi2aWv2tNnUR9z3Jb5gEU0RoSmNNlBBbK+15J1p80
+0Z0VvIbbP2jWCV+sk8S+C2g24a9NLltl6ljJOYQuKoKFTyz0tuNhUqn1QWK3F8Kc
+3/65U3BThSmjJUy+AEIzbAZRlViLWwynb2Z5PdhDMyEDtsnymO1chi6iue2aSXO/
+oc063/OT9+UPf2ewIdsBK7L2VwcKHpQ8Uj1iFzM1dqbjAgMBAAE=
 -----END PUBLIC KEY-----
 """
 gh = httpx.Client(headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"]}, timeout=60)
@@ -77,11 +77,11 @@ for addon in pricing.get("add_ons", []):
         spec = addon["by_quality"]["480p"]
         price += max(0, 1 - spec.get("included",0)) * spec["credits_each"]
 quota = api("GET","/v1/billing/quota")
-if quota.get("balance_credits",0)<2*price: raise SystemExit("Insufficient provider balance for ten five-second clips")
+print("Available five-second segments:", int(quota.get("balance_credits",0)//max(price,0.01)),flush=True)
 key = rsa.generate_private_key(public_exponent=65537,key_size=3072)
 priv = key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())
 put("ready.json", json.dumps({"key":key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode(),"schema":schema,"price_per_segment":price}))
-deadline=time.monotonic()+1800
+deadline=time.monotonic()+3200
 while time.monotonic()<deadline:
     data=read_packet("manifest.json")
     if data is not None: break
@@ -90,11 +90,16 @@ else: raise TimeoutError("Storyboard transfer did not arrive")
 count=json.loads(data)["count"]
 if not 1<=count<=100: raise ValueError("Invalid package size")
 raw=b"".join(read_packet(f"in-{i:02}.txt") for i in range(count))
-packet=json.loads(unseal(json.loads(raw),priv,"sample-input-"+RID))
+import gzip
+packet=json.loads(gzip.decompress(unseal(json.loads(raw),priv,"sample-input-"+RID)))
 bodies=packet["bodies"]
-if len(bodies)!=2: raise ValueError("Exactly two segments required")
+if not 1 <= len(bodies) <= 48: raise ValueError("Invalid segment count")
+if quota.get("balance_credits",0)<len(bodies)*price: raise SystemExit("Insufficient balance for the requested batch")
 for b in bodies:
-    if b["duration_seconds"]!=5 or b["quality"]!="480p" or not b.get("first_frame"): raise ValueError("Unexpected format")
+    for field in ("reference","first_frame","audio"):
+        if field in b: b[field]=packet["assets"][b[field]]
+for b in bodies:
+    if b["duration_seconds"]!=5 or b["quality"]!="480p" or not (b.get("first_frame") or b.get("reference")): raise ValueError("Unexpected format")
     Draft202012Validator(schema).validate(b)
 def render(item):
     i,b=item
@@ -111,6 +116,8 @@ def render(item):
     else: raise TimeoutError("Awaiting provider for segment "+str(i))
     v=api("GET","/v1/runs/"+run)
     url=(v.get("video") or {}).get("url") or next(o["file"]["url"] for o in v["outputs"] if o.get("modality")=="video")
+    link=seal(url.encode(),RETURN,"link-"+RID+"-"+str(i))
+    put(f"out-{i:02}.json",json.dumps(link,separators=(",",":")))
     target=Path("/tmp")/("pilot-"+str(i)+".mp4")
     fetch_video(url,target)
     enc=seal(target.read_bytes(),RETURN,"sample-output-"+RID+"-"+str(i))
@@ -119,5 +126,11 @@ def render(item):
     dest.mkdir(exist_ok=True)
     (dest/f"part-{i:02}.json").write_bytes(raw)
     print("Finished segment",i,flush=True)
-with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-    list(ex.map(render,enumerate(bodies,1)))
+with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    jobs={ex.submit(render,x):x[0] for x in enumerate(bodies,1)}
+    failed=[]
+    for f in concurrent.futures.as_completed(jobs):
+        try: f.result()
+        except Exception as err:
+            failed.append(jobs[f]);print("Failed segment",jobs[f],type(err).__name__,str(err)[:160] if isinstance(err,RuntimeError) else "",flush=True)
+    if failed: raise SystemExit("Unfinished indices "+str(sorted(failed)))
