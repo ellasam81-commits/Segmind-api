@@ -1,4 +1,4 @@
-"""Render privately supplied continuity pickups at 480p."""
+"""Render privately supplied continuity inserts at 480p."""
 import base64
 import concurrent.futures
 import hashlib
