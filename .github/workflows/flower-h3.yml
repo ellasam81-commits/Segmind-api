@@ -28,8 +28,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg
           python -m pip install -r protoface/ep01/requirements.txt cryptography
-      - name: Generate twelve clips
+      - name: Generate one five-second sample
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
         run: python protoface/flower/render.py
       - uses: actions/upload-artifact@v4
