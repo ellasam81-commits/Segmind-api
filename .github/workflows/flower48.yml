@@ -1,0 +1,59 @@
+name: Precious Flower storyboard render
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: Five-second units to render (all or comma-separated numbers 1–12)
+        default: all
+        required: true
+        type: string
+      take:
+        description: Keep 1 for resume. Increment only for an intentionally new take of selected parts.
+        default: '1'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            protoface/flower48
+            protoface/ep36-40/private_transport.py
+          sparse-checkout-cone-mode: false
+      - name: Open encrypted exchange
+        env:
+          PF: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          test -n "$PF" || { echo 'Missing PROTOFACE_API_KEY'; exit 1; }
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/input.pem" 2>/dev/null
+          openssl pkey -in "$RUNNER_TEMP/input.pem" -pubout -out public.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-exchange-${{ github.run_attempt }}
+          path: public.pem
+          retention-days: 3
+      - name: Install render and review tools
+        run: |
+          command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+          python -m pip install -q cryptography httpx jsonschema numpy pillow
+      - name: Render selected units and prepare review material
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+          PF_PARTS: ${{ inputs.parts }}
+          PF_TAKE: ${{ inputs.take }}
+        run: python protoface/flower48/render.py
+      - name: Save completed units even if another unit failed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-results-${{ github.run_attempt }}
+          path: sealed-results
+          retention-days: 7
+          if-no-files-found: ignore
