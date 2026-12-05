@@ -2,6 +2,13 @@ name: Precious Flower storyboard render
 on:
   workflow_dispatch:
     inputs:
+      layout:
+        description: Render four 15-second sequences with a live 100-credit episode cap, or use the original five-second units
+        type: choice
+        options:
+          - separate-units
+          - episode-under-100
+        default: separate-units
       parts:
         description: Five-second units to render (all or comma-separated numbers 1–12)
         default: all
@@ -48,12 +55,50 @@ jobs:
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
           PF_PARTS: ${{ inputs.parts }}
           PF_TAKE: ${{ inputs.take }}
-        run: python protoface/flower48/render.py
+          PF_LAYOUT: ${{ inputs.layout }}
+        run: |
+          if [ "$PF_LAYOUT" = episode-under-100 ]; then
+            python protoface/flower48/budget.py
+          else
+            python protoface/flower48/render.py
+          fi
       - name: Save completed units even if another unit failed
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-results-${{ github.run_attempt }}
           path: sealed-results
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Save encrypted sequence 1 separately
+        if: always() && inputs.layout == 'episode-under-100'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-sequence-1-${{ github.run_attempt }}
+          path: sealed-results/01.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Save encrypted sequence 2 separately
+        if: always() && inputs.layout == 'episode-under-100'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-sequence-2-${{ github.run_attempt }}
+          path: sealed-results/02.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Save encrypted sequence 3 separately
+        if: always() && inputs.layout == 'episode-under-100'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-sequence-3-${{ github.run_attempt }}
+          path: sealed-results/03.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Save encrypted sequence 4 separately
+        if: always() && inputs.layout == 'episode-under-100'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-sequence-4-${{ github.run_attempt }}
+          path: sealed-results/04.json
           retention-days: 7
           if-no-files-found: ignore
