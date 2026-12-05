@@ -52,25 +52,27 @@ def make_body(z, units, private_dir):
     panels = [panel for unit in units for panel in unit['panels']]
     refs = []
     for offset in (0, 6):
-        sheet = Image.new('RGB', (1440, 540))
+        sheet = Image.new('RGB', (896, 756))
         for i, panel in enumerate(panels[offset:offset+6]):
             with Image.open(io.BytesIO(z.read(f"frames/{panel['id']:02}.jpg"))) as pic:
-                sheet.paste(ImageOps.fit(pic.convert('RGB'),(480,270)),(i%3*480,i//3*270))
+                sheet.paste(ImageOps.fit(pic.convert('RGB'),(448,252)),(i%2*448,i//2*252))
         stream = io.BytesIO()
-        sheet.save(stream,format='JPEG',quality=91)
+        sheet.save(stream,format='JPEG',quality=86)
         refs.append(uri(stream.getvalue(),'image/jpeg'))
     args = ['ffmpeg','-v','error']
     for unit in units:
         audio = private_dir/f"guide-{unit['id']:02}.mp3"
         audio.write_bytes(z.read(f"voice/{unit['id']:02}.mp3"))
         args.extend(['-i',str(audio)])
-    guide = subprocess.check_output(args+['-filter_complex','[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]','-map','[a]','-t','15','-ar','24000','-ac','1','-b:a','80k','-f','mp3','-'])
-    prompt = ("Full-screen hand-drawn Singapore 2D anime, 16:9. Two reference sheets, each THREE columns x TWO rows, six beats read left-to-right then down. "
+    guide_path = private_dir/f"track-{units[0]['id']:02}.mp3"
+    subprocess.run(args+['-filter_complex','[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]','-map','[a]','-t','14.84','-ar','24000','-ac','1','-b:a','80k','-y',str(guide_path)],check=True)
+    guide=guide_path.read_bytes()
+    prompt = ("Full-screen hand-drawn Singapore 2D anime, 16:9. Two reference sheets, each TWO columns x THREE rows, six beats read left-to-right then down. "
               "Perform ALL twelve beats in sequence, total 15s. Cut between individual full-bleed shots; never photograph or display the grid, panel borders, captions or a static page. "
               "The accompanying 15-second audio is the definitive timed voice performance. Use precisely those speakers, words and silences. Natural face/lip articulation for the named in-frame speaker only; silent listener's mouth rests, reacts with eyes. "
               "Do not read any production direction. No subtitles or writing over the image. Keep cast, wardrobe, prop and lighting continuity, spatially motivated movement and hand contact. "
               "Each block below lasts five seconds; all timestamps WITHIN each block are LOCAL, measured from its own start.\n"+
-              '\n'.join(f"BLOCK {i+1} begins at {i*5}s. "+u['prompt'] for i,u in enumerate(units)))
+              '\n'.join(f"BLOCK {i+1} begins at {i*5}s. " + ' '.join(f"[{p['start']:.2f}-{p['end']:.2f}] {p['action']}" for p in u['panels']) + ' Voices: ' + (' / '.join(f"{c['start']:.2f}-{c['end']:.2f} {c['speaker']}({c['mode']}): {c['text']}" for c in u['cues']) or 'Silence') for i,u in enumerate(units)))
     return dict(prompt=prompt,reference=refs,audio=[uri(guide,'audio/mpeg')],quality='480p',duration_seconds=15,aspect_ratio='16:9',generate_audio=True,enhance_prompt=False)
 
 
@@ -102,7 +104,15 @@ def main():
         pending={}
         for n,body in enumerate(bodies,1):
             key='pf48-budget1-'+hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()[:48]
-            job=fetch(api,'POST','/v1/run/'+MODEL,json=body,headers={'Idempotency-Key':key}).json()
+            request=api.post('/v1/run/'+MODEL,json=body,headers={'Idempotency-Key':key})
+            if not request.is_success:
+                # Only encrypted attachments may contain provider messages (which can echo input).
+                diag=io.BytesIO()
+                with zipfile.ZipFile(diag,'w') as log:
+                    log.writestr('qa.json',json.dumps({'http':request.status_code,'detail':request.text[:12000],'accepted':pending}))
+                (result_dir/f'{n:02}.json').write_text(json.dumps(seal(diag.getvalue(),recipient,f'{session}-{n:02}')))
+                raise RuntimeError(f'Sequence {n} submission HTTP {request.status_code}; private diagnostic saved')
+            job=request.json()
             pending[n]=job['id']
             print(f'Accepted sequence {n}: {job["id"]}',flush=True)
         errors=[]
