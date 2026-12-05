@@ -41,7 +41,7 @@ jobs:
       - name: Install render and review tools
         run: |
           command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
-          python -m pip install -q cryptography httpx jsonschema numpy pillow
+          python -m pip install -q cryptography httpx jsonschema numpy pillow faster-whisper opencc-python-reimplemented
       - name: Render selected units and prepare review material
         env:
           GH_TOKEN: ${{ github.token }}

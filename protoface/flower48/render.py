@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ep36-40'))
 from private_transport import seal, unseal
+from review import compare_panels, speech_review
 
 MODEL = 'minimax/minimax-h3'
 IDS = set(range(1, 13))
@@ -149,7 +150,20 @@ def main():
                     try:
                         metrics,sheet=inspect_movie(path);report.update(metrics);z.writestr('review.jpg',sheet)
                     except Exception as exc: report['review_flags']=['decode review required: '+type(exc).__name__]
-                    z.writestr('qa.json',json.dumps(report))
+                    flags = report.setdefault('review_flags', [])
+                    try:
+                        clip = clips[n-1]
+                        references = [inputs.read(f"frames/{p['id']:02}.jpg") for p in clip['panels']]
+                        comparison, report['panel_reviews'] = compare_panels(path, clip, references)
+                        z.writestr('reference-comparison.jpg', comparison)
+                    except Exception as exc:
+                        flags.append('reference comparison unavailable: '+type(exc).__name__)
+                    try:
+                        report['speech'], speech_flags = speech_review(path, clips[n-1]['cues'])
+                        flags.extend(speech_flags)
+                    except Exception as exc:
+                        flags.append('speech transcription unavailable: '+type(exc).__name__)
+                    z.writestr('qa.json',json.dumps(report, ensure_ascii=False))
                 encoded=seal(packet.getvalue(),recipient,f'{run}-{attempt}-{n:02}')
                 (dest/f'{n:02}.json').write_text(json.dumps(encoded))
                 print(f'Finished unit {n:02}, credits={report["credits"]}, flags={report.get("review_flags")}',flush=True)

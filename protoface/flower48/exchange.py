@@ -46,7 +46,7 @@ def main():
                 data=unseal(json.loads(file.read_text()),priv.read_bytes(),f'{session}-{unit:02}')
                 with zipfile.ZipFile(io.BytesIO(data)) as z:
                     target=a.directory/f'{unit:02}';target.mkdir(parents=True,exist_ok=True)
-                    for name in ('native.mp4','qa.json','review.jpg'):
+                    for name in ('native.mp4','qa.json','review.jpg','reference-comparison.jpg'):
                         if name in z.namelist():write_private(target/name,z.read(name))
             return
         if not priv.exists():
