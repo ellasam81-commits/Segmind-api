@@ -52,6 +52,42 @@ def crop_at(frame, shot, position):
     )
 
 
+def read_artwork(shot, folder, frame_count):
+    """Load the optional hand-corrected, transparent drawings for one panel."""
+    if "artwork_track" not in shot:
+        return {}
+    path = (folder / shot["artwork_track"]).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise ValueError("Artwork track outside the production folder")
+    overlays = {}
+    for key, (x, y, filename) in json.loads(path.read_text()).items():
+        index = int(key)
+        image_path = (path.parent / filename).resolve()
+        if not image_path.is_relative_to(path.parent) or not 0 <= index < frame_count:
+            raise ValueError(f"Invalid artwork reference in panel {shot['panel']}")
+        image = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+        if (
+            image is None
+            or image.ndim != 3
+            or image.shape[2] != 4
+            or image.dtype != np.uint8
+        ):
+            raise ValueError(f"Expected an 8-bit transparent drawing at {filename}")
+        h, w = image.shape[:2]
+        if x < 0 or y < 0 or x + w > WIDTH or y + h > HEIGHT:
+            raise ValueError(f"Artwork extends outside panel {shot['panel']}")
+        overlays[index] = (x, y, image)
+    return overlays
+
+
+def composite_artwork(frame, drawing):
+    x, y, image = drawing
+    h, w = image.shape[:2]
+    region = frame[y : y + h, x : x + w]
+    alpha = image[:, :, 3:] / np.float32(255)
+    region[:] = np.rint(region * (1 - alpha) + image[:, :, :3] * alpha)
+
+
 def apply_effect(frame, shot, position):
     if not shot.get("effect"):
         return frame
@@ -205,6 +241,7 @@ def assemble(args):
                 start, stop, n = shot["first"], shot["stop"], panel["frames"]
                 if not 0 <= start < stop <= len(seq) or n < 1:
                     raise ValueError(f"Invalid source range in panel {panel['id']}")
+                artwork = read_artwork(shot, args.edit.parent, n)
                 retime = Retime()
                 for i, f in enumerate(np.linspace(start, stop - 1, n)):
                     left = int(f)
@@ -213,6 +250,8 @@ def assemble(args):
                     )
                     position = i / max(n - 1, 1)
                     framed = crop_at(fr, shot, position)
+                    if i in artwork:
+                        composite_artwork(framed, artwork[i])
                     proc.stdin.write(apply_effect(framed, shot, position).tobytes())
             proc.stdin.close()
             if proc.wait():

@@ -31,3 +31,5 @@ python protoface/flower48/finish.py --clips clips.json --edit edit.json \
 ```
 
 The editor preserves animation across adjacent frames, burns speaker-labelled captions, uses the complete approved stereo mix, fades the ending, and verifies the 1,440-frame picture and 60-second audio before replacing the deliverable. Fix a local framing or audio issue and run this command again without dispatching the paid workflow.
+
+A panel can include an optional `artwork_track` path relative to `edit.json` for local animation corrections. The JSON track maps zero-based panel frame numbers to `[x, y, "patch.png"]`. Each patch is an 8-bit RGBA drawing relative to the track file. The editor composites it at the specified position in the 854 × 480 picture before applying effects and captions. Keep these drawings with the private production files.
