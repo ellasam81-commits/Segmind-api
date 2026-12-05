@@ -20,6 +20,7 @@ def main():
     p.add_argument('command',choices=['send','collect'])
     p.add_argument('repo');p.add_argument('run',type=int);p.add_argument('directory',type=Path)
     p.add_argument('--attempt',type=int,default=1);p.add_argument('--keys',type=Path,required=True)
+    p.add_argument('--artifact-zip',type=Path,help='Already downloaded GitHub artifact archive')
     a=p.parse_args()
     session=f'{a.run}-{a.attempt}'
     priv=a.keys/(session+'.pem')
@@ -30,7 +31,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         d=Path(tmp)
         artifact=('storyboard-exchange-' if a.command=='send' else 'storyboard-results-')+str(a.attempt)
-        subprocess.run(['gh','run','download',str(a.run),'--repo',a.repo,'-n',artifact,'-D',tmp],check=True)
+        if a.artifact_zip:
+            with zipfile.ZipFile(a.artifact_zip) as source:
+                allowed=['public.pem'] if a.command=='send' else [f'{i:02}.json' for i in range(1,13)]
+                entries=[name for name in allowed if name in source.namelist()]
+                if not entries: raise ValueError('Wrong or empty artifact')
+                for name in entries: (d/name).write_bytes(source.read(name))
+        else:
+            subprocess.run(['gh','run','download',str(a.run),'--repo',a.repo,'-n',artifact,'-D',tmp],check=True)
         if a.command=='collect':
             for file in sorted(d.glob('*.json')):
                 unit=int(file.stem)
