@@ -145,6 +145,16 @@ def fetch_run(unit, group, history, repair=''):
     body = dict(operation='video.general',duration_seconds=seconds,quality='480p',
                 aspect_ratio='16:9',generate_audio=True,enhance_prompt=False,
                 reference=[reference(unit,group)],prompt=prompt(unit,group,repair))
+    if repair:
+        instructions=json.loads((ROOT/'edit.json').read_text()).get('targeted_repairs',{})
+        spec = instructions.get(unit,{})
+        if spec and repair == spec['direction']:
+            frame = spec['frame']
+            if frame not in {s['id'] for s in group}:
+                raise ValueError('Repair keyframe must belong to the same unit')
+            ref = (ROOT/'frames'/f'{frame}.jpg').read_bytes()
+            body['reference'] = ['data:image/jpeg;base64,'+base64.b64encode(ref).decode()]
+            body['prompt'] = repair
     sig=hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()[:28]
     previous=[r for r in history if r['metadata'].get('cut')==CUT and r['metadata'].get('sig')==sig and r['metadata'].get('unit')==unit
               and r['status'] not in ('failed','canceled')]
@@ -260,10 +270,17 @@ def main():
                 units[unit]=fetch_run(unit,group,history)
                 history=inventory()
     if not set(BLOCKS)<=units.keys():
-        raise SystemExit('Complete the three base blocks before editing or repairing.')
+        raise SystemExit('Complete all fourteen base blocks before editing or repairing.')
     if args.mode=='repair':
-        group=BLOCKS.get(args.shot) or [s for s in SHOTS if s['id']==args.shot]
-        units[args.shot]=fetch_run(args.shot,group,history,args.fix.strip())
+        edits=json.loads((ROOT/'edit.json').read_text())
+        batch=edits.get('targeted_repairs',{}) if args.fix=='use target notes' else {}
+        requests={key:value['direction'] for key,value in batch.items()} or {args.shot:args.fix.strip()}
+        for target, direction in requests.items():
+            group=BLOCKS.get(target) or [s for s in SHOTS if s['id']==target]
+            if not group:
+                raise ValueError('Unknown repair unit')
+            units[target]=fetch_run(target,group,history,direction)
+            history=inventory()
     latest=inventory()
     dump(OUT/'charges.json',[dict(id=r['id'],unit=r['metadata']['unit'],status=r['status'],
                                   credits=reserved_or_charged(r)) for r in latest])
