@@ -70,28 +70,51 @@ def run():
             body['metadata']={'episode':EPISODE,'cut':CUT,'unit':unit,'sig':sig}
             todo.append((unit,body,f'{EPISODE}-{unit}-{sig}-{1+len(matches)}'))
     if total+len(todo)*8>CAP:raise RuntimeError('Projected episode credits exceed 150')
+    expected={f'B{i:02}' for i in range(1,12)}
+    if not expected.issubset(runs):
+        raise RuntimeError('An existing provider run is missing. Stop before submitting anything.')
+    diagnostic={}
+    def record(unit,step,error):
+        detail=error.read(8192).decode('utf-8',errors='replace') if isinstance(error,HTTPError) else str(error)
+        diagnostic[unit]={'step':step,'http':getattr(error,'code',None),'detail':detail}
+        (OUT/'diagnostic.json').write_text(json.dumps(diagnostic,ensure_ascii=False))
+        print(unit,step,'HTTP',getattr(error,'code',None),flush=True)
+    def store_result(unit,row):
+        dest=OUT/(unit+'.mp4')
+        if row['status']!='completed' or dest.exists():return
+        for attempt in range(3):
+            try:
+                with urlopen(row['video']['url'],timeout=180) as response:data=response.read()
+                if len(data)<1024:raise ValueError('Incomplete video response')
+                dest.write_bytes(data);return
+            except (HTTPError,URLError,TimeoutError,ValueError) as error:
+                if attempt==2:record(unit,'retrieval',error)
+                else:time.sleep(2**attempt)
+    for unit,row in runs.items():store_result(unit,row)
     while todo or any(row['status'] not in ('completed','failed','canceled') for row in runs.values()):
         active=sum(row['status'] not in ('completed','failed','canceled') for row in runs.values())
         while todo and active<3:
             unit,body,key=todo.pop(0)
             if total+8>CAP:raise RuntimeError('Episode credit ceiling reached')
-            row=api('/run/'+MODEL,body,key)
+            try:row=api('/run/'+MODEL,body,key)
+            except HTTPError as error:
+                record(unit,'submission',error)
+                if error.code in (401,402,403):todo.clear()
+                continue
             reserved=int(row['credit_estimate']['maximum_reserved_credits']);total+=reserved
             if reserved>8:raise RuntimeError('Price differs from the approved per-block estimate')
             runs[unit]=row;active+=1
             print(unit,row['id'],'reserved',reserved,flush=True)
-        time.sleep(5)
         for unit,row in list(runs.items()):
             if row['status'] in ('completed','failed','canceled'):continue
             status=api('/runs/'+row['id']+'/status')['status']
             if status in ('completed','failed','canceled'):
                 final=api('/runs/'+row['id']);runs[unit]=final
                 print(unit,status,cost(final),flush=True)
-                if status!='completed':raise RuntimeError(f'{unit} {status}')
-    for unit,row in sorted(runs.items()):
-        if row['status']!='completed':raise RuntimeError(unit+' unfinished')
-        with urlopen(row['video']['url'],timeout=180) as response:(OUT/(unit+'.mp4')).write_bytes(response.read())
+                store_result(unit,final)
+        if todo or any(row['status'] not in ('completed','failed','canceled') for row in runs.values()):time.sleep(5)
     ledger=[{'id':row['id'],'unit':row['metadata']['unit'],'status':row['status'],'credits':cost(row)} for row in history()]
     (OUT/'charges.json').write_text(json.dumps(ledger,indent=2))
+    print('Returned groups',len(list(OUT.glob('B*.mp4'))),flush=True)
     print('Episode charged',sum(e['credits'] for e in ledger),flush=True)
 if __name__=='__main__':run()

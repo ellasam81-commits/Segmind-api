@@ -61,7 +61,7 @@ def results(run_id, dest):
     if not Path('return.pem').exists():return
     data=io.BytesIO()
     with zipfile.ZipFile(data,'w',zipfile.ZIP_DEFLATED,compresslevel=1) as archive:
-        for name in ['charges.json']+[f'B{i:02}.mp4' for i in range(1,15)]:
+        for name in ['charges.json','diagnostic.json']+[f'B{i:02}.mp4' for i in range(1,15)]:
             path=Path('output',name)
             if path.is_file():archive.write(path,name)
     dest.write_bytes(seal(data.getvalue(),Path('return.pem').read_bytes(),'output-'+run_id))
