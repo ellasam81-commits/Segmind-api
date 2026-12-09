@@ -1,18 +1,36 @@
-name: Wanren EP03 · Protoface widescreen 480p
+name: Protected episode render
 on:
   workflow_dispatch:
+    inputs:
+      packet:
+        description: Optional encrypted transport chunk
+        required: false
+        type: string
+      label:
+        description: Temporary transport identifier
+        required: false
+        type: string
 permissions:
   contents: read
-concurrency:
-  group: protoface-wanren-ep03
-  cancel-in-progress: false
-defaults:
-  run:
-    working-directory: protoface/wanren-rules-ep03
+  actions: read
 jobs:
-  produce:
+  transport:
+    if: inputs.packet != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    steps:
+      - name: Receive opaque chunk
+        env:
+          CHUNK: ${{ inputs.packet }}
+        run: python -c "import os,pathlib; pathlib.Path('part.txt').write_text(os.environ['CHUNK'])"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.label }}
+          path: part.txt
+          retention-days: 1
+  render:
+    if: inputs.packet == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,31 +38,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Prepare renderer
-        run: |
-          python -m pip install --quiet cryptography
-      - name: Open one-run input channel
-        run: python scripts/private_media.py ready
+      - run: python -m pip install --quiet cryptography
+      - run: python protoface/ep04-delivery/remote.py ready
       - uses: actions/upload-artifact@v4
         with:
           name: ready-${{ github.run_id }}
-          path: protoface/wanren-rules-ep03/ready.pem
+          path: ready.pem
           retention-days: 1
-      - name: Receive storyboard and shot directions
+      - name: Receive one-run production packet
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/private_media.py receive
-      - name: Run Protoface with the episode credit cap
+        run: python protoface/ep04-delivery/remote.py receive
+      - name: Render native 480p shots with episode ceiling
         env:
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
-        run: python scripts/render.py
-      - name: Seal movie and review evidence
-        if: always()
-        run: python scripts/private_media.py results
+        run: python protoface/ep04-delivery/remote.py render
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: result-${{ github.run_id }}
-          path: protoface/wanren-rules-ep03/results.sealed.json
+          name: return-${{ github.run_id }}
+          path: result.bin
+          retention-days: 1
           if-no-files-found: ignore
-          retention-days: 7
