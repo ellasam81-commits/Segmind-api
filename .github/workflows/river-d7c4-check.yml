@@ -1,0 +1,35 @@
+name: River · check H3 pricing and delivery
+on:
+  push:
+    branches: ['production/river-261213-d7c4']
+    paths: ['.github/workflows/river-d7c4-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read model rates and check budget without generation
+        env:
+          PF: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          def read(path):
+              with urllib.request.urlopen(urllib.request.Request("https://api.protoface.com/v1/"+path,headers={"Authorization":"Bearer "+os.environ["PF"]}),timeout=35) as r:
+                  return json.load(r)
+          m=read('models/minimax/minimax-h3')
+          print('Available:',m['available'])
+          p=m['pricing']
+          print('Billing:',p['qualities']['480p'],[[a['id'],a.get('by_quality',{}).get('480p')] for a in p['add_ons']])
+          print('Quota sufficient:',float(read('billing/quota')['balance_credits'])>=64)
+          s=m['request_schemas']['video.general']
+          print("Schema:",[(k,v.get('maxLength'),v.get('maximum')) for k,v in s['properties'].items()])
+          open('rate.json','w').write(json.dumps({'pricing':p,'schema':s},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: river-rate
+          path: rate.json
+          retention-days: 1
