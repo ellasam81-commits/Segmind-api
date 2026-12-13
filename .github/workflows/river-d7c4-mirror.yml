@@ -1,0 +1,50 @@
+name: River · sealed animation mirror
+on:
+  push:
+    branches: ['production/river-261213-d7c4']
+    paths: ['.github/workflows/river-d7c4-mirror.yml']
+permissions:
+  contents: read
+concurrency:
+  group: river-d7c4-mirror
+  cancel-in-progress: false
+jobs:
+  film:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 64
+    defaults:
+      run:
+        working-directory: protoface/river-d7c4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: protoface/river-d7c4
+      - name: Prepare one-run sealed exchange
+        run: |
+          python3 -m pip install -q cryptography jsonschema
+          python3 submit.py begin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver
+          path: protoface/river-d7c4/receiver.pem
+          retention-days: 1
+      - name: Receive encrypted direction and designs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 submit.py receive
+      - name: Render at the approved maximum
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+          DURATIONS: '[5]'
+          BUDGET: '8'
+        run: python3 submit.py produce
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: protected-rushes
+          if-no-files-found: ignore
+          path: protoface/river-d7c4/delivery/*.box
+          compression-level: 0
+          retention-days: 3
