@@ -62,11 +62,14 @@ def price(m,d):
     assert not p['dynamic'] and not p['passthrough'] and (p['currency'],p['meter'],p['duration_basis'],p['rounding'])==('credits','output_seconds','requested','ceil_per_job')
     q=p['qualities']['480p']
     fee=max(Decimal(str(q['minimum_credits'])),max(d,q['minimum_seconds'])*Decimal(str(q['credits_per_second'])))
-    assert set(a['id'] for a in p['add_ons'])=={'reference_image','reference_audio','reference_video'}
+    ids=set(a['id'] for a in p['add_ons'])
+    if ids=={'image_to_video','reference_to_video','reference_video'}:
+        return ceil(fee),False
+    assert ids=={'reference_image','reference_audio','reference_video'}
     a=next(a for a in p['add_ons'] if a['id']=='reference_image')
     assert a['meter']=='count'
     q=a['by_quality']['480p']
-    return ceil(fee+max(0,1-q['included'])*Decimal(str(q['credits_each'])))
+    return ceil(fee+max(0,1-q['included'])*Decimal(str(q['credits_each']))),True
 def produce():
     seq=json.loads(os.environ['DURATIONS'])
     cap=int(os.environ['BUDGET'])
@@ -82,9 +85,13 @@ def produce():
         ref=archive.read(q['look']+'.jpg')
         assert len(ref)>1000 and len(ref)<3000000
         body=dict(operation='video.general',duration_seconds=d,aspect_ratio='16:9',quality='480p',prompt=q['prompt'],reference=['data:image/jpeg;base64,'+base64.b64encode(ref).decode()],generate_audio=False,enhance_prompt=False)
+        est,with_ref=price(m,d)
+        if not with_ref:
+            del body['reference']
+            body['prompt']=q['description']
+        print('Mode:', 'reference' if with_ref else 'text-only', flush=True)
         err=next(validate.iter_errors(body),None)
         if err:raise ValueError('Unexpected field '+str(list(err.path)))
-        est=price(m,d)
         assert 0<est<=d+3
         jobs.append((i,body,est))
     total=sum(x[-1] for x in jobs)
