@@ -1,0 +1,50 @@
+name: Ferry · protected animation
+on:
+  push:
+    branches: ['production/ferry-261215-1a8f']
+    paths: ['.github/workflows/ferry-1a8f-main.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ferry-1a8f-main
+  cancel-in-progress: false
+jobs:
+  film:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 64
+    defaults:
+      run:
+        working-directory: protoface/ferry-1a8f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: protoface/ferry-1a8f
+      - name: Prepare one-run sealed exchange
+        run: |
+          python3 -m pip install -q cryptography jsonschema
+          python3 submit.py begin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver
+          path: protoface/ferry-1a8f/receiver.pem
+          retention-days: 1
+      - name: Receive encrypted direction and designs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 submit.py receive
+      - name: Render at the approved maximum
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+          DURATIONS: '[8,9,8,8,8]'
+          BUDGET: '56'
+        run: python3 submit.py produce
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: protected-rushes
+          if-no-files-found: ignore
+          path: protoface/ferry-1a8f/delivery/*.box
+          compression-level: 0
+          retention-days: 3
