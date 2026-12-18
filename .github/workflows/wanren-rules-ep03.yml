@@ -1,4 +1,5 @@
 name: Protected episode render
+run-name: Protected ${{ inputs.label }}
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +41,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --quiet cryptography
       - run: python protoface/arc05-delivery/remote.py ready
+      - name: Report ephemeral public handshake
+        run: python -c "import base64,pathlib; print('::notice::ready--'+base64.b64encode(pathlib.Path('ready.pem').read_bytes()).decode())"
       - uses: actions/upload-artifact@v4
         with:
           name: ready-${{ github.run_id }}
@@ -53,6 +56,18 @@ jobs:
         env:
           PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
         run: python protoface/arc05-delivery/remote.py render
+      - name: Report encrypted return only
+        if: always()
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import base64
+          f=Path('result.bin')
+          if f.exists():
+              encrypted=base64.b64encode(f.read_bytes()).decode()
+              for i in range(0,len(encrypted),22000):
+                  print('::notice::result-'+str(i//22000)+'--'+encrypted[i:i+22000])
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
