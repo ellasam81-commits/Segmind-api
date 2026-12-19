@@ -1,0 +1,25 @@
+name: Read animation model capabilities
+on:
+  push:
+    branches: ['production/frost-261220-b630']
+    paths: ['.github/workflows/frost-b630-check.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify availability and unit charges without submitting any work
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+          def read(route):
+              req=urllib.request.Request('https://api.protoface.com/v1/'+route,headers={'Authorization':'Bearer '+os.environ['PROTOFACE_API_KEY']})
+              with urllib.request.urlopen(req,timeout=30) as f: return json.load(f)
+          m=read('models/kuaishou/kling-v4.5-preview')
+          print('available',m.get('available'))
+          print('price',json.dumps(m.get('pricing'))[:2200])
+          print('settings',json.dumps(m.get('request_schemas',{}).get('video.animate'))[:2300])
+          PY
