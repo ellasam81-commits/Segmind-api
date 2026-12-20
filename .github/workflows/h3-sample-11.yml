@@ -1,0 +1,174 @@
+name: H3 protected sample
+on:
+  push:
+    branches: [yir-h3-single-test-11]
+    paths: ['.github/workflows/h3-sample-11.yml']
+permissions:
+  actions: read
+jobs:
+  sample:
+    if: github.run_attempt == '1' && github.repository == 'ellasam81-commits/Segmind-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - name: Prepare single-use sealed media exchange
+        run: |
+          cat >clip.py <<'PY'
+          """Ephemeral, sealed transport for a reference-conditioned animation render."""
+          import os,sys,time,json,base64,zipfile,io,re,hashlib
+          from pathlib import Path
+          from urllib.request import Request,urlopen,build_opener,HTTPRedirectHandler
+          from urllib.parse import urlsplit,urlencode,quote
+          from urllib.error import HTTPError,URLError
+          from cryptography.hazmat.primitives.asymmetric import rsa,padding
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          ROOT=Path(os.getenv('RUNNER_TEMP','/tmp'))/'pf-active'
+          ROOT.mkdir(exist_ok=True)
+          def keys():
+           k=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+           return k.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()),k.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
+          pad=padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          def seal(data,pub,tag):
+           aes=AESGCM.generate_key(256);nonce=os.urandom(12)
+           ek=serialization.load_pem_public_key(pub).encrypt(aes,pad)
+           return ek+nonce+AESGCM(aes).encrypt(nonce,data,tag.encode())
+          def unseal(data,priv,tag):
+           k=serialization.load_pem_private_key(priv,None);n=k.key_size//8
+           aes=k.decrypt(data[:n],pad)
+           return AESGCM(aes).decrypt(data[n:n+12],data[n+12:],tag.encode())
+          class ScopedRedirect(HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,headers,newurl):
+            new=super().redirect_request(req,fp,code,msg,headers,newurl)
+            if new and urlsplit(newurl).netloc!=urlsplit(req.full_url).netloc:new.remove_header('Authorization')
+            return new
+          def safeget(url,auth=None):
+           h={'User-Agent':'protected-animation-client'}
+           if auth:h['Authorization']='Bearer '+auth
+           with build_opener(ScopedRedirect()).open(Request(url,headers=h),timeout=90) as r:return r.read()
+          def gh(path):
+           return json.loads(safeget('https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+path,os.environ['GH_TOKEN']))
+          def receive(run):
+           parts={}
+           for _ in range(160):
+            for a in gh('/actions/artifacts?per_page=100')['artifacts']:
+             m=re.fullmatch('packet-'+run+r'-(\d+)-(\d+)',a['name'])
+             if m and int(m[1]) not in parts:
+              url='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/artifacts/'+str(a['id'])+'/zip'
+              z=zipfile.ZipFile(io.BytesIO(safeget(url,os.environ['GH_TOKEN'])))
+              parts[int(m[1])]=z.read('part.txt').strip();total=int(m[2])
+            if parts and set(parts)==set(range(1,total+1)):break
+            time.sleep(8)
+           else:raise ValueError('Input delivery timeout')
+           data=unseal(base64.b64decode(b''.join(parts[i] for i in sorted(parts))), (ROOT/'private.pem').read_bytes(),run)
+           z=zipfile.ZipFile(io.BytesIO(data));(ROOT/'return.pem').write_bytes(z.read('return.pem'))
+           (ROOT/'package.zip').write_bytes(data);(ROOT/'private.pem').unlink()
+          from decimal import Decimal
+          class NoRedirect(HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):return None
+          client=build_opener(NoRedirect())
+          run=os.environ.get('GITHUB_RUN_ID','')
+          tag='h3trial-'+ '14547c7998050ab304b69610b55a9883ae54718d521765b2500d3b143074a536'[:24]
+          def api(path,body=None,idempotency=None):
+           headers={'Authorization':'Bearer '+os.environ['YIR_API_KEY'].strip(),'User-Agent':'Segmind-api H3 clip test/1.0','Content-Type':'application/json','Accept':'application/json'}
+           if idempotency:headers['Idempotency-Key']=tag+'-'+idempotency
+           payload=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
+           req=Request('https://gateway.yir.ai/v1'+path,payload,headers)
+           try:
+            with client.open(req,timeout=70) as r:return json.load(r)
+           except HTTPError as e:
+            try: code=json.loads(e.read()).get('error',{}).get('code','unknown')
+            except Exception:code='unknown'
+            if not re.fullmatch('[A-Z_0-9]{3,64}',str(code)):code='unknown'
+            raise SystemExit('::error::Yir HTTP '+str(e.code)+' '+str(code))
+          def upload(z):
+           files=[z.read(k+'.jpg')for k in ['L','D']]
+           meta=[dict(name='ref%d.jpg'%j,media_type='image/jpeg',size=len(k))for j,k in enumerate(files)]
+           plans=api('/files',dict(files=meta),'files')['files']
+           assert len(plans)==2
+           ids=[]
+           for m,data in zip(plans,files):
+            fid=m['id'];assert re.fullmatch('file_[a-zA-Z0-9_-]+',fid)
+            if m['status']=='pending_upload':
+             part,=m['upload']['parts']
+             assert part['url'].startswith('https://') and part['size']==len(data)
+             req=Request(part['url'],data,{'Content-Type':'image/jpeg'},method='PUT')
+             with client.open(req,timeout=70) as f: assert 200<=f.status<300
+             api('/files/'+fid+'/complete',{})
+            for _ in range(40):
+             v=api('/files/'+fid)
+             if v['status']=='ready': break
+             if v['status'] in ('expired','failed'):raise ValueError('file not available')
+             time.sleep(2)
+            else: raise TimeoutError('media check')
+            ids.append(dict(role='reference_image',file_id=fid))
+           return ids
+          def quoted(request):
+           q=api('/videos/quotes',request);assert q.get('supply',{}).get('available') and q.get('currency')=='USD','No reference supply'
+           amount=Decimal(str(q.get('expected_amount') or q['primary']['amount']))
+           print('::notice::Reference quote USD',amount)
+           if not Decimal(0)<=amount<=Decimal('0.15'):raise SystemExit('::error::Above cap, no generation')
+          def report(obj):
+           msg=seal(json.dumps(obj).encode(),(ROOT/'return.pem').read_bytes(),run)
+           print('::notice::result-0--'+base64.b64encode(msg).decode(),flush=True)
+          def trial():
+           token=os.environ['YIR_API_KEY'].strip()
+           if not token:raise SystemExit('Missing Yir configuration')
+           assert hashlib.sha256((ROOT/'package.zip').read_bytes()).hexdigest()=='14547c7998050ab304b69610b55a9883ae54718d521765b2500d3b143074a536'
+           z=zipfile.ZipFile(ROOT/'package.zip')
+           refs=upload(z);print('Two images ready.',flush=True)
+           request=dict(model='minimax/minimax-h3',input=dict(type='reference',prompt=z.read('prompt.txt').decode(),references=refs),parameters=dict(resolution='2K',duration=12,aspect_ratio='16:9',generate_audio=True,n=1),routing=dict(only=['apireal'],fallback=False))
+           quoted(request)
+           request['max_cost']='0.15'
+           response=api('/videos/generations',request,'single')
+           jid=response['id'];assert re.fullmatch('[a-zA-Z0-9_-]{4,120}',jid)
+           url='/jobs/'+jid
+           print('One job admitted',flush=True)
+           print('::notice::receipt--'+base64.b64encode(seal(jid.encode(),(ROOT/'return.pem').read_bytes(),run)).decode(),flush=True)
+           for i in range(120):
+            try:status=api(url+'/status?wait=18')['status']
+            except (URLError,TimeoutError):time.sleep(4);continue
+            if status in ('succeeded','failed','cancelled'):break
+            time.sleep(1)
+           else:raise TimeoutError('still pending')
+           obj=api(url)
+           bill=obj.get('billing') or {}
+           files=(obj.get('result')or {}).get('files')or []
+           receipt=dict(id=jid,status=obj.get('status'),provider=obj.get('final_provider'),amount=bill.get('total_charged_by_yir'),currency=bill.get('currency'),settled=bill.get('status'),parameters=obj.get('parameters'),error=obj.get('error'),url=files[0]['url']if files else None)
+           report(receipt)
+           if not files:raise SystemExit('No delivery')
+           try:
+            assert receipt['url'].startswith('https://')
+            data=safeget(receipt['url'])
+            assert data[4:8]==b'ftyp' and len(data)<90000000
+            Path('video.bin').write_bytes(seal(data,(ROOT/'return.pem').read_bytes(),run))
+           except Exception:print('Use the sealed download link')
+          if __name__=='__main__':
+           if sys.argv[1]=='ready':
+            priv,pub=keys();(ROOT/'private.pem').write_bytes(priv)
+            print('::notice::ready--'+base64.b64encode(pub).decode())
+           elif sys.argv[1]=='receive':receive(run)
+           elif sys.argv[1]=='trial':
+            try:trial()
+            except Exception as exc:
+             import traceback
+             print('::error::'+type(exc).__name__+' at '+str([(t.name,t.lineno)for t in traceback.extract_tb(exc.__traceback__)if t.filename.endswith('clip.py')]))
+             sys.exit(1)
+          PY
+          /usr/bin/python3 clip.py ready
+      - name: Receive authenticated encrypted input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 clip.py receive
+      - name: Quote and request one 12-second H3 video with a USD 0.15 cap
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: /usr/bin/python3 clip.py trial
+      - name: Preserve encrypted result for one day
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-video
+          path: video.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: ignore
