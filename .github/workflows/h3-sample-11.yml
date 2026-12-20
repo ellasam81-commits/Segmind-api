@@ -146,7 +146,7 @@ jobs:
           if __name__=='__main__':
            if sys.argv[1]=='ready':
             priv,pub=keys();(ROOT/'private.pem').write_bytes(priv)
-            print('::notice::ready--'+base64.b64encode(pub).decode())
+            Path('ready.pem').write_bytes(pub)
            elif sys.argv[1]=='receive':receive(run)
            elif sys.argv[1]=='trial':
             try:trial()
@@ -156,6 +156,12 @@ jobs:
              sys.exit(1)
           PY
           /usr/bin/python3 clip.py ready
+      - name: Share this job's public encryption key
+        uses: actions/upload-artifact@v4
+        with:
+          name: handshake
+          path: ready.pem
+          retention-days: 1
       - name: Receive authenticated encrypted input
         env:
           GH_TOKEN: ${{ github.token }}
