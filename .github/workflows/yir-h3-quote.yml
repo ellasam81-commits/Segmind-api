@@ -1,0 +1,32 @@
+name: H3 quote only
+on:
+  push:
+    branches: ['yir-h3-single-test-11']
+    paths: ['.github/workflows/yir-h3-quote.yml']
+permissions: {}
+jobs:
+  quote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Yir configuration
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: test -n "$YIR_API_KEY"
+      - name: Check H3 price without creating a job
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,decimal
+          body={"model":"minimax/minimax-h3","input":{"type":"text","prompt":"A small paper fan turning slowly in the wind."},"parameters":{"resolution":"2K","duration":12,"aspect_ratio":"16:9","generate_audio":True,"n":1},"routing":{"only":["apireal"],"fallback":False}}
+          r=urllib.request.Request('https://gateway.yir.ai/v1/videos/quotes',json.dumps(body).encode(),{'Authorization':'Bearer '+os.environ['YIR_API_KEY'].strip(),'Content-Type':'application/json'})
+          try:
+              with urllib.request.urlopen(r,timeout=50) as f: q=json.load(f)
+          except urllib.error.HTTPError as e:
+              raise SystemExit("::error::Quote HTTP "+str(e.code))
+          if not q.get('supply',{}).get('available'):raise SystemExit("::error::No eligible supply")
+          usd=decimal.Decimal(str(q.get("expected_amount") or q["primary"]["amount"]))
+          if q.get("currency")!="USD" or usd>decimal.Decimal("0.15"): raise SystemExit("::error::Out of range")
+          print("::notice::Base quote USD",usd)
+          PY
