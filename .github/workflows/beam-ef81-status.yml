@@ -1,0 +1,29 @@
+name: Check recent render settlement
+on:
+  push:
+    branches: ['production/beam-261222-ef81']
+    paths: ['.github/workflows/beam-ef81-status.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    defaults:
+      run:
+        working-directory: protoface/beam-ef81
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: protoface/beam-ef81
+      - run: python3 -m pip install -q cryptography jsonschema
+      - name: Check quota and last ten minutes only
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: python3 verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receipt
+          path: protoface/beam-ef81/check.box
+          retention-days: 1
