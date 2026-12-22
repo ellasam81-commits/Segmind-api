@@ -1,0 +1,54 @@
+name: Beam · four clips
+on:
+  push:
+    branches: ['production/beam-261222-ef81']
+    paths: ['.github/workflows/beam-ef81-main.yml']
+permissions:
+  contents: read
+concurrency:
+  group: beam-ef81-main
+  cancel-in-progress: false
+jobs:
+  film:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: protoface/beam-ef81
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: protoface/beam-ef81
+      - name: Prepare one-run sealed exchange
+        run: |
+          python3 -m pip install -q cryptography jsonschema
+          python3 submit.py begin
+      - name: Verify rates, schema and availability
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: python3 submit.py inspect
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver
+          path: |
+            protoface/beam-ef81/receiver.pem
+            protoface/beam-ef81/schema.json
+          retention-days: 1
+      - name: Receive encrypted direction and designs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 submit.py receive
+      - name: Render at the approved maximum
+        env:
+          PROTOFACE_API_KEY: ${{ secrets.PROTOFACE_API_KEY }}
+        run: python3 submit.py produce
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: protected-rushes
+          if-no-files-found: ignore
+          path: protoface/beam-ef81/delivery/*.box
+          compression-level: 0
+          retention-days: 1
