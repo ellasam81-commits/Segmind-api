@@ -1,0 +1,53 @@
+name: Winter - Yir video
+on:
+  push:
+    branches: ['production/flake-fa51e630']
+    paths: ['.github/workflows/flake-fa51e630.yml']
+permissions:
+  contents: read
+concurrency:
+  group: four-clips-flake-fa51e630
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 62
+    defaults:
+      run:
+        working-directory: yir/flake-fa51e630
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: yir/flake-fa51e630
+      - run: python3 -m pip install -q cryptography
+      - name: Verify Yir is configured
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: python3 run.py check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receiver
+          path: |
+            yir/flake-fa51e630/receiver.pem
+            yir/flake-fa51e630/check.box
+          retention-days: 1
+      - name: Receive private storyboards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test ! -e notready
+          python3 run.py receive
+      - name: Check each price and render within budget
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: python3 run.py produce
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: protected-rushes
+          if-no-files-found: ignore
+          path: yir/flake-fa51e630/delivery/*.box
+          compression-level: 0
+          retention-days: 1
