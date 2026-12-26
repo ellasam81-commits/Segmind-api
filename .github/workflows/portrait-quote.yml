@@ -1,0 +1,37 @@
+name: H3 portrait pricing
+on:
+  push:
+    branches: ['yir-h3-portrait-261227-01']
+    paths: ['.github/workflows/portrait-quote.yml']
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'ellasam81-commits/Segmind-api' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check available vertical video resolutions with quotes only
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,re,urllib.request,urllib.error
+          key=os.environ['YIR_API_KEY'].strip()
+          if not key:raise SystemExit('Missing Yir configuration')
+          class RefuseRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*args):return None
+          client=urllib.request.build_opener(RefuseRedirect)
+          for model,size in [('minimax-h3','1080p'),('minimax-h3','2K'),('minimax-h3-max','1080p')]:
+            request={'model':'minimax/'+model,'input':{'type':'text','prompt':'Rain splashing on an empty street at night.'},'parameters':{'duration':10,'aspect_ratio':'9:16','resolution':size,'generate_audio':True,'n':1}}
+            req=urllib.request.Request('https://gateway.yir.ai/v1/videos/quotes',json.dumps(request).encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':'H3 film price check/1.0'})
+            try:
+              with client.open(req,timeout=40)as f:q=json.load(f)
+              amount=str(q.get('expected_amount') or (q.get('primary') or {}).get('amount','none'))
+              if not re.fullmatch('[0-9.]{1,22}|none',amount):amount='unknown'
+              print('QUOTE',model,size,'available',bool((q.get('supply') or {}).get('available')),'USD'if q.get('currency')=='USD'else 'currency unknown',amount)
+            except urllib.error.HTTPError as e:
+              try:code=json.loads(e.read()).get('error',{}).get('code','unknown')
+              except Exception:code='unknown'
+              print('QUOTE',model,size,e.code,code if re.fullmatch('[A-Za-z0-9_-]{1,44}',str(code)) else 'unknown')
+            except Exception as e: print('QUOTE',model,size,type(e).__name__)
+          PY
