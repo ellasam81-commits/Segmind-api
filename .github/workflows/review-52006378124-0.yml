@@ -1,0 +1,21 @@
+name: Review complete
+on:
+  push:
+    branches: ['yir-h3-portrait-261227-01']
+    paths: ['.github/workflows/review-52006378124-0.yml']
+permissions: {}
+jobs:
+  packet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Prepare transfer
+        run: |
+          cat >ok.txt <<'END'
+          07fcc0369d0776684f5cfb41c12a6b693abddc8ff2db5309
+          END
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-52006378124
+          path: ok.txt
+          retention-days: 1
