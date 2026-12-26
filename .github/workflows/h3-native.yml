@@ -1,0 +1,232 @@
+name: H3 vertical footage
+on:
+  push:
+    branches: [yir-h3-portrait-261227-01]
+    paths: ['.github/workflows/h3-native.yml']
+permissions:
+  actions: read
+jobs:
+  sample:
+    if: github.run_attempt == '1' && github.repository == 'ellasam81-commits/Segmind-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 54
+    steps:
+      - name: Prepare single-use sealed media exchange
+        run: |
+          cat >clip.py <<'PY'
+          """Ephemeral, sealed transport for a reference-conditioned animation render."""
+          """Ephemeral, sealed transport for a reference-conditioned animation render."""
+          import os,sys,time,json,base64,zipfile,io,re,hashlib
+          from pathlib import Path
+          from urllib.request import Request,urlopen,build_opener,HTTPRedirectHandler
+          from urllib.parse import urlsplit,urlencode,quote
+          from urllib.error import HTTPError,URLError
+          from cryptography.hazmat.primitives.asymmetric import rsa,padding
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          ROOT=Path(os.getenv('RUNNER_TEMP','/tmp'))/'pf-active'
+          ROOT.mkdir(exist_ok=True)
+          def keys():
+           k=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+           return k.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()),k.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
+          pad=padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          def seal(data,pub,tag):
+           aes=AESGCM.generate_key(256);nonce=os.urandom(12)
+           ek=serialization.load_pem_public_key(pub).encrypt(aes,pad)
+           return ek+nonce+AESGCM(aes).encrypt(nonce,data,tag.encode())
+          def unseal(data,priv,tag):
+           k=serialization.load_pem_private_key(priv,None);n=k.key_size//8
+           aes=k.decrypt(data[:n],pad)
+           return AESGCM(aes).decrypt(data[n:n+12],data[n+12:],tag.encode())
+          class ScopedRedirect(HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,headers,newurl):
+            new=super().redirect_request(req,fp,code,msg,headers,newurl)
+            if new and urlsplit(newurl).netloc!=urlsplit(req.full_url).netloc:new.remove_header('Authorization')
+            return new
+          def safeget(url,auth=None):
+           h={'User-Agent':'protected-animation-client'}
+           if auth:h['Authorization']='Bearer '+auth
+           with build_opener(ScopedRedirect()).open(Request(url,headers=h),timeout=90) as r:return r.read()
+          def gh(path):
+           return json.loads(safeget('https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+path,os.environ['GH_TOKEN']))
+          def receive(run):
+           parts={}
+           for _ in range(160):
+            for a in gh('/actions/artifacts?per_page=100')['artifacts']:
+             m=re.fullmatch('packet-'+run+r'-(\d+)-(\d+)',a['name'])
+             if m and int(m[1]) not in parts:
+              url='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/artifacts/'+str(a['id'])+'/zip'
+              z=zipfile.ZipFile(io.BytesIO(safeget(url,os.environ['GH_TOKEN'])))
+              parts[int(m[1])]=z.read('part.txt').strip();total=int(m[2])
+            if parts and set(parts)==set(range(1,total+1)):break
+            time.sleep(8)
+           else:raise ValueError('Input delivery timeout')
+           data=unseal(base64.b64decode(b''.join(parts[i] for i in sorted(parts))), (ROOT/'private.pem').read_bytes(),run)
+           z=zipfile.ZipFile(io.BytesIO(data));(ROOT/'return.pem').write_bytes(z.read('return.pem'))
+           (ROOT/'package.zip').write_bytes(data);(ROOT/'private.pem').unlink()
+          from decimal import Decimal
+          class NoRedirect(HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):return None
+          client=build_opener(NoRedirect())
+          run=os.environ.get('GITHUB_RUN_ID','')
+          tag='h3clip-'+ 'cca80c38e9bcc31216b998be39bb426c406321d2425cc503cc4a862e216ecf42'[:24]
+          def api(path,body=None,idempotency=None):
+           headers={'Authorization':'Bearer '+os.environ['YIR_API_KEY'].strip(),'User-Agent':'Segmind-api H3 portrait film/1.0','Content-Type':'application/json','Accept':'application/json'}
+           if idempotency:headers['Idempotency-Key']=tag+'-'+idempotency
+           payload=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
+           req=Request('https://gateway.yir.ai/v1'+path,payload,headers)
+           try:
+            with client.open(req,timeout=70) as r:return json.load(r)
+           except HTTPError as e:
+            try: code=json.loads(e.read()).get('error',{}).get('code','unknown')
+            except Exception:code='unknown'
+            if not re.fullmatch('[A-Z_0-9]{3,64}',str(code)):code='unknown'
+            raise SystemExit('::error::Yir HTTP '+str(e.code)+' '+str(code))
+          def upload(z):
+           files=[z.read(k+'.jpg')for k in ['rain','historic']]
+           meta=[dict(name='ref%d.jpg'%j,media_type='image/jpeg',size=len(k))for j,k in enumerate(files)]
+           plans=api('/files',dict(files=meta),'files')['files']
+           assert len(plans)==2
+           ids=[]
+           for m,data in zip(plans,files):
+            fid=m['id'];assert re.fullmatch('file_[a-zA-Z0-9_-]+',fid)
+            if m['status']=='pending_upload':
+             part,=m['upload']['parts']
+             assert part['url'].startswith('https://') and part['size']==len(data)
+             req=Request(part['url'],data,{'Content-Type':'image/jpeg'},method='PUT')
+             with client.open(req,timeout=70) as f: assert 200<=f.status<300
+             api('/files/'+fid+'/complete',{})
+            for _ in range(40):
+             v=api('/files/'+fid)
+             if v['status']=='ready': break
+             if v['status'] in ('expired','failed'):raise ValueError('file not available')
+             time.sleep(2)
+            else: raise TimeoutError('media check')
+            ids.append(dict(role='reference_image',file_id=fid))
+           return ids
+          def sealed(path,obj):
+           data=obj if isinstance(obj,bytes)else json.dumps(obj).encode()
+           Path(path+'.bin').write_bytes(seal(data,(ROOT/'return.pem').read_bytes(),run))
+          def ask():
+           assert hashlib.sha256((ROOT/'package.zip').read_bytes()).hexdigest()=='cca80c38e9bcc31216b998be39bb426c406321d2425cc503cc4a862e216ecf42'
+           z=zipfile.ZipFile(ROOT/'package.zip')
+           refs=upload(z)
+           plans=json.loads(z.read('script.json'))
+           assert len(plans)==6
+           bodies=[]
+           for i,shot in enumerate(plans,1):
+            body=dict(model='minimax/minimax-h3',input=dict(type='reference',prompt=shot['prompt'],references=[refs[x]for x in shot['ref']]),parameters=dict(resolution='1080p',duration=10,aspect_ratio='9:16',generate_audio=True,n=1))
+            q=api('/videos/quotes',body)
+            if q.get('currency')!='USD' or not (q.get('supply')or{}).get('available'):raise SystemExit('No supply available for this resolution')
+            price=Decimal(str(q.get('expected_amount')or q['primary']['amount']))
+            if not 0<price<=Decimal('0.125'):raise SystemExit('Above limit: no generation')
+            print('Shot',i,'quote USD',price,flush=True)
+            body['max_cost']='0.125'
+            bodies.append(body)
+           (ROOT/'requests.json').write_text(json.dumps(bodies))
+          def render(i):
+           bodies=json.loads((ROOT/'requests.json').read_text())
+           assert len(bodies)==6 and 1<=i<=6
+           req=bodies[i-1];assert req['max_cost']=='0.125'
+           result=api('/videos/generations',req,'shot-%d'%i)
+           jid=result['id'];assert re.fullmatch('[a-zA-Z0-9_-]{4,120}',jid)
+           base='take%d'%i
+           url='/jobs/'+jid
+           sealed(base+'.id',jid.encode())
+           print('Accepted take',i,flush=True)
+           for _ in range(90):
+            try:status=api(url+'/status?wait=18')['status']
+            except (TimeoutError,URLError):time.sleep(3);continue
+            if status in ('failed','cancelled','succeeded'):break
+            time.sleep(1)
+           obj=api(url)
+           bill=obj.get('billing')or{}
+           files=(obj.get('result')or{}).get('files')or[]
+           receipt=dict(id=jid,status=obj.get('status'),provider=obj.get('final_provider'),amount=bill.get('total_charged_by_yir'),currency=bill.get('currency'),settled=bill.get('status'),parameters=obj.get('parameters'),error=obj.get('error'),url=files[0]['url']if files else None)
+           sealed(base+'.json',receipt)
+           print('Completion',i,receipt['status'],'USD',receipt['amount'],flush=True)
+           if not files:raise SystemExit('No delivery')
+           assert receipt['url'].startswith('https://')
+           for _ in range(3):
+            try:
+             data=safeget(receipt['url'])
+             assert data[4:8]==b'ftyp' and len(data)<150000000
+             sealed(base+'.mp4',data)
+             print('Received',i,len(data),'bytes',flush=True)
+             return
+            except Exception:time.sleep(2)
+           raise SystemExit('Failed to receive video')
+          def awaitGo():
+           for _ in range(156):
+            for a in gh('/actions/artifacts?per_page=100')['artifacts']:
+             if a['name']=='reviewed-'+run:
+              link='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/artifacts/'+str(a['id'])+'/zip'
+              data=zipfile.ZipFile(io.BytesIO(safeget(link,os.environ['GH_TOKEN']))).read('ok.txt').strip()
+              if hashlib.sha256(data).hexdigest()=='b57c2a120cc5a91901ed19228b71eb5132b8333469a3e53703cae63bb46cf835':return
+            time.sleep(6)
+           raise SystemExit('No continuation requested')
+          def main():
+           mode=sys.argv[1]
+           if mode=='ready':
+            priv,pub=keys();(ROOT/'private.pem').write_bytes(priv);Path('ready.pem').write_bytes(pub)
+           if mode=='receive':receive(run)
+           if mode=='price':ask()
+           if mode=='test':render(1)
+           if mode=='review':awaitGo()
+           if mode=='finish':
+            import concurrent.futures as cf
+            with cf.ThreadPoolExecutor(max_workers=2) as pool:
+             jobs=[pool.submit(render,i)for i in range(2,7)]
+             for f in cf.as_completed(jobs):f.result()
+          try:main()
+          except Exception as e:
+           import traceback
+           print('::error::'+type(e).__name__+' at '+str([(t.name,t.lineno)for t in traceback.extract_tb(e.__traceback__)if t.filename.endswith('clip.py')]))
+           sys.exit(1)
+
+          PY
+          /usr/bin/python3 clip.py ready
+      - name: Share this job's public encryption key
+        uses: actions/upload-artifact@v4
+        with:
+          name: handshake
+          path: ready.pem
+          retention-days: 1
+      - name: Receive authenticated encrypted input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 clip.py receive
+      - name: Validate 1080p availability and each clip limit
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: /usr/bin/python3 clip.py price
+      - name: Generate one 10s preview up to USD 0.125
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: /usr/bin/python3 clip.py test
+      - name: Return protected first take
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: take1.*.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Wait for first-take quality check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 clip.py review
+      - name: Generate remaining five clips within USD 0.625
+        env:
+          YIR_API_KEY: ${{ secrets.YIR_API_KEY }}
+        run: /usr/bin/python3 clip.py finish
+      - name: Return protected remaining takes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: footage
+          path: take[2-6].*.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: ignore
