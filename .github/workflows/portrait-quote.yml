@@ -22,7 +22,7 @@ jobs:
             def redirect_request(self,*args):return None
           client=urllib.request.build_opener(RefuseRedirect)
           for duration in [5,10]:
-              model,size='minimax-h3','1080p'
+            model,size='minimax-h3','1080p'
             request={'model':'minimax/'+model,'input':{'type':'text','prompt':'Rain splashing on an empty street at night.'},'parameters':{'duration':duration,'aspect_ratio':'9:16','resolution':size,'generate_audio':True,'n':1}}
             req=urllib.request.Request('https://gateway.yir.ai/v1/videos/quotes',json.dumps(request).encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':'H3 film price check/1.0'})
             try:
